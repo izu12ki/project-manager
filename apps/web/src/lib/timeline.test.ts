@@ -7,6 +7,7 @@ import {
 	defaultFrom,
 	diffDays,
 	dragDelta,
+	firstRows,
 	groupItems,
 	isOffDay,
 	mondayOf,
@@ -301,5 +302,33 @@ describe('groupItems', () => {
 	it('なし: 見出しのない 1 グループ。空なら何も返さない', () => {
 		expect(summary(groupItems(items, 'none', milestones))).toEqual([[null, 1, 4, [3, 4, 2, 1]]]);
 		expect(groupItems([], 'none', milestones)).toEqual([]);
+	});
+});
+
+describe('firstRows', () => {
+	const group = (key: string, numbers: number[]) => ({
+		key,
+		label: key,
+		releaseDate: null,
+		done: 1,
+		total: numbers.length,
+		items: numbers
+	});
+	const groups = [group('a', [1, 2]), group('b', [3, 4, 5]), group('c', [6])];
+
+	it('先頭から n 件の課題までのグループを返す。途中で切れたグループも件数と完了数は元のまま', () => {
+		expect(firstRows(groups, 4)).toEqual([
+			group('a', [1, 2]),
+			{ ...group('b', [3, 4, 5]), items: [3, 4] }
+		]);
+	});
+
+	it('グループの境目で切れるときは、次のグループを含めない', () => {
+		expect(firstRows(groups, 2)).toEqual([group('a', [1, 2])]);
+	});
+
+	it('n 件以下なら元のグループをそのまま返す', () => {
+		expect(firstRows(groups, 6)).toBe(groups);
+		expect(firstRows(groups, 100)).toBe(groups);
 	});
 });

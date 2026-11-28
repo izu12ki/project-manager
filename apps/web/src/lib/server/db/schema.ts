@@ -365,6 +365,37 @@ export const issueAssignee = sqliteTable(
 );
 
 /**
+ * 課題のウォッチ（Backlog のウォッチ）。通知は出さず、「ウォッチ中」の一覧（services/watches.ts）で未読を知らせる。
+ * unread は issue の UPDATE のトリガー（drizzle/*_watch/migration.sql）が立て、課題を開いたとき（markIssueRead）と、
+ * 自分で課題を書き込んだとき（同じ batch の clearOwnWatchUnread）に外す。issue テーブルを作り直すとトリガーが消えるので、
+ * 作り直すマイグレーションではトリガーも作り直すこと（db/watch-trigger.test.ts が確かめる）。
+ * unread の条件は `sql\`${watch.unread} = 1\`` のリテラルで書く（バインド変数だと SQLite は部分索引 watch_unread_idx を使えない）
+ */
+export const watch = sqliteTable(
+	'watch',
+	{
+		userId: text('user_id')
+			.notNull()
+			.references(() => user.id, { onDelete: 'cascade' }),
+		issueId: text('issue_id')
+			.notNull()
+			.references(() => issue.id, { onDelete: 'cascade' }),
+		/** 自分だけのメモ（200 字まで） */
+		note: text().notNull().default(''),
+		unread: integer({ mode: 'boolean' }).notNull().default(false),
+		createdAt: createdAt()
+	},
+	(t) => [
+		primaryKey({ columns: [t.userId, t.issueId] }),
+		index('watch_issue_idx').on(t.issueId),
+		// サイドバーの未読数（未読の行だけを読む）
+		index('watch_unread_idx')
+			.on(t.userId)
+			.where(sql`${t.unread} = 1`)
+	]
+);
+
+/**
  * プロジェクト・ステータスごとの課題の数（削除した課題は数えない）。課題一覧の件数を、課題を数えずに出すために使う
  * （ステータス以外で絞らないとき。services/issue-list.ts）。アプリからは書かない。
  * issue の INSERT・UPDATE・DELETE のトリガー（drizzle/20261128*_project_issue_count/migration.sql）が書き直す。

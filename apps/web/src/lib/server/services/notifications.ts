@@ -20,6 +20,7 @@ import { AppError } from '../errors';
 import { bulkPath } from '../notifications/channels';
 import { excerpt } from '../notifications/format';
 import { getIssue } from './issues';
+import { clearOwnWatchUnread } from './watch-unread';
 
 export interface NotificationItem {
 	id: string;
@@ -213,14 +214,18 @@ export async function markAllRead(ctx: AppContext): Promise<void> {
 export async function markIssueRead(ctx: AppContext, key: string, number: number): Promise<void> {
 	const { issue: cur } = await getIssue(ctx, key, number);
 	if (!can(ctx.actor, 'notification:read')) return;
-	await ctx.db
-		.update(notification)
-		.set({ readAt: new Date() })
-		.where(
-			and(
-				eq(notification.userId, ctx.actor.id),
-				eq(notification.issueId, cur.id),
-				isNull(notification.readAt)
-			)
-		);
+	// 自分のウォッチの未読も外す（開いた課題は既読）
+	await ctx.db.batch([
+		ctx.db
+			.update(notification)
+			.set({ readAt: new Date() })
+			.where(
+				and(
+					eq(notification.userId, ctx.actor.id),
+					eq(notification.issueId, cur.id),
+					isNull(notification.readAt)
+				)
+			),
+		clearOwnWatchUnread(ctx, [cur.id])
+	]);
 }

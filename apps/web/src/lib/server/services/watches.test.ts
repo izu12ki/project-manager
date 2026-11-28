@@ -1,9 +1,15 @@
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
+import { issue as issueTable, project as projectTable } from '../db/schema';
 import { ISSUE_PAGE_SIZE } from '#lib/pagination.ts';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
-import { createIssue, deleteIssue, updateIssue } from './issues';
+import { addComment, editComment } from './comments';
+import { getIssueDetailRows } from './issue-detail';
+import { bulkUpdateIssues } from './issue-bulk';
+import { createIssue, deleteIssue, moveIssue, updateIssue } from './issues';
+import { markIssueRead } from './notifications';
 import { addMember, removeMember, setProjectArchived } from './projects';
 import {
 	countUnreadWatches,
@@ -163,5 +169,67 @@ describe('watches', () => {
 		]);
 		const all = [...first.items, ...second.items].map((i) => i.number).sort((a, b) => a - b);
 		expect(all).toEqual(Array.from({ length: ISSUE_PAGE_SIZE + 1 }, (_, i) => i + 1));
+	});
+	describe('自分の更新と既読', () => {
+		/** u の ACME-1 のウォッチが未読か */
+		const unreadFor = async (u: Actor) =>
+			(await listWatches(as(u), {})).items.find((i) => i.projectKey === 'ACME' && i.number === 1)
+				?.unread;
+		/** other を既読に戻す（課題を開く） */
+		const resetOther = () => markIssueRead(as(other), 'ACME', 1);
+
+		beforeEach(async () => {
+			await watchIssue(as(me), 'ACME', 1);
+			await watchIssue(as(other), 'ACME', 1);
+		});
+
+		it('自分の保存では自分は未読にならず、ほかのウォッチャーは未読になる', async () => {
+			await updateIssue(as(me), 'ACME', 1, { title: 'x' });
+			expect(await unreadFor(me)).toBe(false);
+			expect(await unreadFor(other)).toBe(true);
+		});
+
+		it('自分のコメントの投稿・編集では自分は未読にならない', async () => {
+			const { id } = await addComment(as(me), 'ACME', 1, { body: 'c' });
+			expect([await unreadFor(me), await unreadFor(other)]).toEqual([false, true]);
+			await resetOther();
+			await editComment(as(me), 'ACME', 1, id, { body: 'c2' });
+			expect([await unreadFor(me), await unreadFor(other)]).toEqual([false, true]);
+		});
+
+		it('自分のカンバンの移動（列をまたぐ）では自分は未読にならない', async () => {
+			const [{ id }] = await db
+				.select({ id: issueTable.id })
+				.from(issueTable)
+				.innerJoin(projectTable, eq(projectTable.id, issueTable.projectId))
+				.where(and(eq(projectTable.key, 'ACME'), eq(issueTable.number, 1)));
+			await moveIssue(as(me), 'ACME', { issueId: id, status: 'in_progress' });
+			expect([await unreadFor(me), await unreadFor(other)]).toEqual([false, true]);
+		});
+
+		it('自分の一括更新では自分は未読にならない', async () => {
+			await bulkUpdateIssues(
+				as(me),
+				'ACME',
+				{ items: [{ number: 1, title: 'y' }] },
+				{ dryRun: false }
+			);
+			expect([await unreadFor(me), await unreadFor(other)]).toEqual([false, true]);
+		});
+
+		it('markIssueRead で自分のウォッチが既読になる', async () => {
+			await updateIssue(as(other), 'ACME', 1, { title: 'x' });
+			expect(await countUnreadWatches(as(me))).toBe(1);
+			await markIssueRead(as(me), 'ACME', 1);
+			expect(await unreadFor(me)).toBe(false);
+			expect(await countUnreadWatches(as(me))).toBe(0);
+		});
+
+		it('課題の詳細は、自分がウォッチしているかを返す', async () => {
+			expect((await getIssueDetailRows(as(me), 'ACME', 1)).watching).toBe(true);
+			expect((await getIssueDetailRows(as(me), 'ACME', 2)).watching).toBe(false);
+			await unwatchIssue(as(me), 'ACME', 1);
+			expect((await getIssueDetailRows(as(me), 'ACME', 1)).watching).toBe(false);
+		});
 	});
 });

@@ -89,6 +89,7 @@ import {
 	requireProject,
 	type ProjectRow
 } from './projects';
+import { clearOwnWatchUnread } from './watch-unread';
 
 const STALE = '並び順が古くなっています。画面を再読み込みしてください';
 
@@ -1005,10 +1006,6 @@ async function applyPatch(
 		.update(issue)
 		.set(withCategoryGuard(cur.projectId, patch))
 		.where(eq(issue.id, cur.id));
-	if (changes.length === 0 && also.length === 0) {
-		await update;
-		return;
-	}
 	await ctx.db.batch([
 		update,
 		...(changes.length > 0
@@ -1018,7 +1015,9 @@ async function applyPatch(
 						.values({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes })
 				]
 			: []),
-		...also
+		...also,
+		// 自分の更新では、自分のウォッチを未読にしない（トリガーが立てた分を外す）
+		clearOwnWatchUnread(ctx, [cur.id])
 	]);
 }
 

@@ -20,6 +20,7 @@ import {
 	type ProjectCond
 } from './project-access';
 import { assertWritable, requireProject } from './projects';
+import { clearOwnWatchUnread } from './watch-unread';
 
 const BodyInput = v.object({
 	body: v.pipe(
@@ -112,7 +113,10 @@ export async function getCommentRows(ctx: AppContext, key: string, number: numbe
 	return { project, issue, comments: withReactions(rows, reactions) };
 }
 
-/** コメントの投稿・編集で、課題の更新日時（一覧の「更新日」）も進める。削除とリアクションでは進めない */
+/**
+ * コメントの投稿・編集で、課題の更新日時（一覧の「更新日」）も進める。削除とリアクションでは進めない。
+ * ウォッチしている人は未読になる（トリガー）ので、同じ batch で clearOwnWatchUnread も送る
+ */
 function touchIssue(ctx: AppContext, issueId: string) {
 	return ctx.db.update(issueTable).set({ updatedAt: new Date() }).where(eq(issueTable.id, issueId));
 }
@@ -131,7 +135,8 @@ export async function addComment(
 	const id = uuidv7();
 	await ctx.db.batch([
 		ctx.db.insert(comment).values({ id, issueId: issue.id, authorId: ctx.actor.id, body }),
-		touchIssue(ctx, issue.id)
+		touchIssue(ctx, issue.id),
+		clearOwnWatchUnread(ctx, [issue.id])
 	]);
 	await linkAttachments(ctx, { projectId: project.id, issueId: issue.id, commentId: id }, body);
 	await notify(ctx, {
@@ -166,7 +171,8 @@ export async function editComment(
 	const { body } = parse(BodyInput, input);
 	await ctx.db.batch([
 		ctx.db.update(comment).set({ body }).where(eq(comment.id, c.id)),
-		touchIssue(ctx, c.issueId)
+		touchIssue(ctx, c.issueId),
+		clearOwnWatchUnread(ctx, [c.issueId])
 	]);
 	await linkAttachments(ctx, { projectId: c.projectId, issueId: c.issueId, commentId: c.id }, body);
 	await notify(ctx, {

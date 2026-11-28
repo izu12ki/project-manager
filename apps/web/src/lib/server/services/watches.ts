@@ -21,11 +21,9 @@ import {
 } from './issues';
 import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { assertWritable } from './projects';
+import { isUnread } from './watch-unread';
 
 export const WATCH_NOTE_MAX = 200;
-
-/** 未読だけのウォッチ。部分索引 watch_unread_idx を使えるよう、リテラルで書く（バインド変数にしない） */
-const isUnread = sql`${watch.unread} = 1`;
 
 /** プロジェクトへのアクセスと課題（ID・削除日時）を 1 往復で確かめる */
 async function loadTarget(ctx: AppContext, key: string, number: number) {
@@ -172,15 +170,4 @@ export async function countUnreadWatches(ctx: AppContext): Promise<number> {
 	const unread = ctx.actor.role === 'admin' ? unreadAsAdmin : unreadAsOther;
 	const [[row]] = await ctx.readBatch([unread(ctx.db, { actorId: ctx.actor.id })]);
 	return row?.n ?? 0;
-}
-
-/**
- * 自分で課題を書き込んだとき、自分のウォッチを既読に戻す文。課題を書き込む batch の最後に入れる
- * （同じ batch の文は順に実行されるので、トリガーが立てた未読を外せる）
- */
-export function clearOwnWatchUnread(ctx: AppContext, issueIds: string[]) {
-	return ctx.db
-		.update(watch)
-		.set({ unread: false })
-		.where(and(eq(watch.userId, ctx.actor.id), inList(watch.issueId, issueIds), isUnread));
 }

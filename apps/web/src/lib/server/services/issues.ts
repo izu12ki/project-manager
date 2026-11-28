@@ -1124,15 +1124,19 @@ const MoveInput = v.object({
 /** 列内の課題を listBoard と同じ順序（position, number）で振り直す。 */
 async function rebalanceColumn(db: DB, projectId: string, status: Status): Promise<void> {
 	const rows = await db
-		.select({ id: issue.id })
+		.select({ id: issue.id, position: issue.position })
 		.from(issue)
 		.where(and(eq(issue.projectId, projectId), eq(issue.status, status)))
 		.orderBy(asc(issue.position), asc(issue.number));
-	if (rows.length === 0) return;
 	const keys = generateNKeysBetween(null, null, rows.length);
-	const [first, ...rest] = rows.map((r, i) =>
-		db.update(issue).set({ position: keys[i] }).where(eq(issue.id, r.id))
+	// 位置が変わらない課題は書き込まない（書き込むと更新日時が進み、ウォッチしている人が未読になる）
+	const changed = rows.flatMap((r, i) =>
+		r.position === keys[i]
+			? []
+			: [db.update(issue).set({ position: keys[i] }).where(eq(issue.id, r.id))]
 	);
+	if (changed.length === 0) return;
+	const [first, ...rest] = changed;
 	await db.batch([first, ...rest]);
 }
 
@@ -1207,6 +1211,8 @@ export async function moveIssue(ctx: AppContext, key: string, input: unknown): P
 	} catch {
 		throw new AppError('validation', STALE);
 	}
+	// 元の位置に落とし直しただけなら何もしない（更新日時を進めず、ウォッチしている人も未読にしない）
+	if (!statusChanged && position === cur.position) return;
 	const patch = { status: data.status, position };
 	await applyPatch(ctx, cur, patch, fields ? describeChanges(fields, cur, patch) : []);
 	if (statusChanged) {

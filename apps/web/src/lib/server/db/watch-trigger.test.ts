@@ -21,12 +21,12 @@ describe('watch_unread トリガー', () => {
 	/** u が課題番号 number をウォッチする（既読） */
 	const watchAs = async (u: Actor, number: number) =>
 		db.insert(watch).values({ userId: u.id, issueId: await idOf(number) });
-	/** u の課題番号 1 のウォッチが未読か */
-	const unreadOf = async (u: Actor) => {
+	/** u の課題番号 number（既定は 1）のウォッチが未読か */
+	const unreadOf = async (u: Actor, number = 1) => {
 		const [row] = await db
 			.select({ unread: watch.unread })
 			.from(watch)
-			.where(and(eq(watch.userId, u.id), eq(watch.issueId, await idOf(1))));
+			.where(and(eq(watch.userId, u.id), eq(watch.issueId, await idOf(number))));
 		return row?.unread;
 	};
 
@@ -61,6 +61,49 @@ describe('watch_unread トリガー', () => {
 			issueId: await idOf(1),
 			status: 'todo',
 			beforeId: await idOf(2)
+		});
+		expect(await unreadOf(a)).toBe(false);
+	});
+
+	it('カードを元の位置に落とし直しても未読にならない', async () => {
+		await createIssue(as(b), 'ACME', { title: 'z' });
+		await watchAs(a, 2);
+		// 2 を 1 と 3 の間（元の位置）に落とす。同じ position がもう一度計算される
+		await moveIssue(as(b), 'ACME', {
+			issueId: await idOf(2),
+			status: 'todo',
+			beforeId: await idOf(1),
+			afterId: await idOf(3)
+		});
+		expect(await unreadOf(a, 2)).toBe(false);
+	});
+
+	it('列の position の振り直しでは、変わらない課題も未読にならない', async () => {
+		await createIssue(as(b), 'ACME', { title: 'z' });
+		await createIssue(as(b), 'ACME', { title: 'w' });
+		// 同時起票などで 2 と 3 の position が重なった列。間に落とすと列を振り直す（1 の a0 は振り直しても a0 のまま）
+		await db
+			.update(issue)
+			.set({ position: 'a0' })
+			.where(eq(issue.id, await idOf(1)));
+		await db
+			.update(issue)
+			.set({ position: 'a1' })
+			.where(eq(issue.id, await idOf(2)));
+		await db
+			.update(issue)
+			.set({ position: 'a1' })
+			.where(eq(issue.id, await idOf(3)));
+		await db
+			.update(issue)
+			.set({ position: 'a2' })
+			.where(eq(issue.id, await idOf(4)));
+		await db.update(watch).set({ unread: false });
+		await moveIssue(as(b), 'ACME', {
+			issueId: await idOf(4),
+			status: 'todo',
+			beforeId: await idOf(2),
+			afterId: await idOf(3)
 		});
 		expect(await unreadOf(a)).toBe(false);
 	});

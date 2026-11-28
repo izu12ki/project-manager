@@ -736,13 +736,12 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page.locator('.days [data-date]').first()).toHaveAttribute('data-date', jstDay(1));
 	// ログアウトの後に「戻る」を押しても、ログイン中の画面をブラウザのキャッシュから出さず、ログイン画面にする
 	await page.goto('/projects/ACME');
+	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない（サイドバーはサーバーで描いた件数）
+	await expect(page.getByRole('link', { name: /ウォッチ中/ })).toBeVisible();
+	await expect(page.getByTestId('watch-unread-badge')).toBeHidden();
 	await logout(page);
 	await page.goBack();
 	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME$/);
-
-	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない
-	await page.reload();
-	await expect(page.getByTestId('watch-unread-badge')).toBeHidden();
 
 	// 7. ゲストがカンバンで進行中へ移動
 	await loginBeforeHydration(page, 'guest@example.com');
@@ -1557,6 +1556,9 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(watchBadge).toHaveText('1');
 	await page.getByRole('link', { name: /ウォッチ中/ }).click();
 	await expect(page).toHaveURL(/\/watching$/);
+	await expect(
+		page.getByRole('navigation', { name: 'パンくずリスト' }).locator('[aria-current="page"]')
+	).toHaveText('ウォッチ中');
 	const watchRow = page.getByRole('row', { name: /ACME-1\b/ });
 	await expect(watchRow.getByRole('img', { name: '未読' })).toBeVisible();
 	await page.getByLabel('表示', { exact: true }).selectOption({ label: '未読' });

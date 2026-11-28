@@ -5,6 +5,7 @@
 		Bell,
 		ChevronsUpDown,
 		CircleUser,
+		Eye,
 		FolderKanban,
 		LayoutGrid,
 		ListTodo,
@@ -61,7 +62,11 @@
 		}, 60_000);
 		return () => clearInterval(id);
 	});
-	const unreadLabel = $derived((unread.current ?? 0) > 99 ? '99+' : String(unread.current ?? 0));
+	const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
+	const unreadCount = $derived(unread.current?.notifications ?? 0);
+	const unreadLabel = $derived(countLabel(unreadCount));
+	const watchUnreadCount = $derived(unread.current?.watching ?? 0);
+	const watchUnreadLabel = $derived(countLabel(watchUnreadCount));
 </script>
 
 <svelte:window
@@ -92,13 +97,25 @@
 			<a href="/issues" class="item row" aria-current={path === '/issues' ? 'page' : undefined}>
 				<ListTodo size={16} class="muted-icon" />自分の課題
 			</a>
+			<a href="/watching" class="item row" aria-current={path === '/watching' ? 'page' : undefined}>
+				<Eye size={16} class="muted-icon" />ウォッチ中
+				{#if watchUnreadCount > 0}
+					<span
+						class="badge"
+						data-testid="watch-unread-badge"
+						aria-label={`ウォッチ中の未読 ${watchUnreadLabel} 件`}
+					>
+						{watchUnreadLabel}
+					</span>
+				{/if}
+			</a>
 			<a
 				href="/notifications"
 				class="item row"
 				aria-current={path === '/notifications' ? 'page' : undefined}
 			>
 				<Bell size={16} class="muted-icon" />通知
-				{#if (unread.current ?? 0) > 0}
+				{#if unreadCount > 0}
 					<span class="badge" data-testid="unread-badge" aria-label={`未読 ${unreadLabel} 件`}>
 						{unreadLabel}
 					</span>

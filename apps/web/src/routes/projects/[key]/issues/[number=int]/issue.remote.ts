@@ -21,6 +21,7 @@ import {
 } from '#lib/server/services/issues.ts';
 import { markIssueRead } from '#lib/server/services/notifications.ts';
 import { visibleProjectKeys } from '#lib/server/services/projects.ts';
+import { unwatchIssue, watchIssue } from '#lib/server/services/watches.ts';
 
 const IssueRef = v.object({
 	key: v.string(),
@@ -35,7 +36,17 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 	return runQuery(async () => {
 		// 同時に呼んで、詳細と同じ読み取りの batch（DB への 1 往復）に入れる
 		const [
-			{ project, issue, children, assignees, statuses, issueTypes, categories, milestones },
+			{
+				project,
+				issue,
+				children,
+				assignees,
+				statuses,
+				issueTypes,
+				categories,
+				milestones,
+				watching
+			},
 			projectKeys
 		] = await Promise.all([getIssueDetailRows(ctx, key, number), visibleProjectKeys(ctx)]);
 		const res = { reporterId: issue.reporterId };
@@ -52,6 +63,7 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 			// 完了済みは選択肢から外す。ただし現在設定されているものは残す
 			milestones: milestones.filter((m) => !m.completedAt || m.id === issue.milestoneId),
 			children,
+			watching,
 			perms: {
 				writable,
 				create: writable && can(ctx.actor, 'issue:create'),
@@ -59,7 +71,8 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 				edit: writable && can(ctx.actor, 'issue:edit', res),
 				changeStatus: writable && can(ctx.actor, 'issue:changeStatus', res),
 				assign: writable && can(ctx.actor, 'issue:assign', res),
-				delete: writable && can(ctx.actor, 'issue:delete', res)
+				delete: writable && can(ctx.actor, 'issue:delete', res),
+				watch: writable && can(ctx.actor, 'issue:watch')
 			}
 		};
 	});
@@ -191,4 +204,17 @@ export const readIssueNotifications = command(IssueRef, ({ key, number }) =>
 		await markIssueRead(remoteContext(), key, number);
 		void getUnreadCount().refresh();
 	})
+);
+
+/** ウォッチの付け外し。サイドバーのウォッチ中の未読数も取り直す（外した課題が未読だったとき） */
+export const setWatching = command(
+	v.object({ ...IssueRefFields, watching: v.boolean() }),
+	({ key, number, watching }) =>
+		runCommand(async () => {
+			const ctx = remoteContext();
+			if (watching) await watchIssue(ctx, key, number);
+			else await unwatchIssue(ctx, key, number);
+			void getUnreadCount().refresh();
+			return { watching };
+		})
 );

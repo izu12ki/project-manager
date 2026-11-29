@@ -32,6 +32,13 @@ import {
 } from '#lib/server/services/projects.ts';
 import { removeProjectIconImage, setProjectIconImage } from '#lib/server/services/project-icons.ts';
 import { getProjectSettingsRows } from '#lib/server/services/project-settings.ts';
+import {
+	createWebhook,
+	deleteWebhook,
+	regenerateWebhookSecret,
+	testWebhook,
+	updateWebhook
+} from '#lib/server/services/webhooks.ts';
 import { formObject } from '#lib/server/validation.ts';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -39,7 +46,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const ctx = appContext(locals);
 	if (ctx.actor.role !== 'admin') error(404, 'Not found');
 	return handleLoad(async () => {
-		const { members, users, invitations, issueTypes, categories, milestones } =
+		const { members, users, invitations, issueTypes, categories, milestones, webhooks } =
 			await getProjectSettingsRows(ctx, params.key);
 		const memberIds = new Set(members.map((m) => m.id));
 		const candidates = users.filter(
@@ -51,12 +58,19 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			invitations,
 			issueTypes,
 			categories,
-			milestones
+			milestones,
+			webhooks
 		};
 	});
 };
 
 const idOf = async (request: Request) => String((await request.formData()).get('id') ?? '');
+/** Webhook のフォーム。送る出来事はチェックボックスなので、同じ名前の値をすべて集める（formObject は 1 つしか残さない） */
+const webhookOf = async (request: Request) => {
+	const fd = await request.formData();
+	const { id = '', ...rest } = formObject(fd);
+	return { id, input: { ...rest, events: fd.getAll('events').map(String) } };
+};
 const moveOf = async (request: Request) => {
 	const fd = await request.formData();
 	return {
@@ -214,6 +228,37 @@ export const actions: Actions = {
 		const id = await idOf(request);
 		return handleAction(async () => {
 			await deleteMilestone(appContext(locals), params.key, id);
+		});
+	},
+	addWebhook: async ({ request, locals, params }) => {
+		const { input } = await webhookOf(request);
+		return handleAction(async () => {
+			await createWebhook(appContext(locals), params.key, input);
+		});
+	},
+	updateWebhook: async ({ request, locals, params }) => {
+		const { id, input } = await webhookOf(request);
+		return handleAction(async () => {
+			await updateWebhook(appContext(locals), params.key, id, input);
+		});
+	},
+	deleteWebhook: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			await deleteWebhook(appContext(locals), params.key, id);
+		});
+	},
+	regenerateWebhookSecret: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			await regenerateWebhookSecret(appContext(locals), params.key, id);
+		});
+	},
+	testWebhook: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			const result = await testWebhook(appContext(locals), params.key, id);
+			return { webhookTest: { id, result } };
 		});
 	},
 	revoke: async ({ request, locals }) => {

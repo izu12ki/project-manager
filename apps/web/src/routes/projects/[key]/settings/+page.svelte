@@ -29,6 +29,7 @@
 	import { toast } from '#lib/toast.svelte.ts';
 	import type { PageProps } from './$types';
 	import BacklogIssueImport from './BacklogIssueImport.svelte';
+	import WebhookSettings from './WebhookSettings.svelte';
 
 	let { data, form }: PageProps = $props();
 
@@ -722,6 +723,12 @@
 			</form>
 		{/if}
 	</div>
+
+	<WebhookSettings
+		webhooks={data.webhooks}
+		{writable}
+		test={form && 'webhookTest' in form ? form.webhookTest : null}
+	/>
 
 	{#if writable}<BacklogIssueImport projectKey={data.project.key} />{/if}
 

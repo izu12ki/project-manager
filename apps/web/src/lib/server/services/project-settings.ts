@@ -13,6 +13,7 @@ import { categoriesQuery, issueTypesQuery, milestonesQuery } from './issue-field
 import { cachedByKey, checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { membersQuery } from './projects';
 import { usersQuery } from './users';
+import { webhooksQuery } from './webhooks';
 
 export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 	authorize(ctx.actor, 'user:manage');
@@ -42,7 +43,8 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		invitationProjects,
 		issueTypes,
 		categories,
-		milestones
+		milestones,
+		webhooks
 	] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		membersQuery(db, of),
@@ -52,7 +54,8 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		// レイアウトも引く（同じ文は 1 回だけ送る。db/read-batch.ts）
 		cachedByKey(issueTypesQuery)(db, key),
 		cachedByKey(categoriesQuery)(db, key),
-		cachedByKey(milestonesQuery)(db, key)
+		cachedByKey(milestonesQuery)(db, key),
+		webhooksQuery(db, of)
 	]);
 	return {
 		project: checkProjectAccess(ctx, access),
@@ -61,6 +64,7 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		invitations: toPendingInvitations(invitations, invitationProjects),
 		issueTypes,
 		categories,
-		milestones
+		milestones,
+		webhooks
 	};
 }

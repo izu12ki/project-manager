@@ -22,6 +22,7 @@ import {
 	issueListViewQuery,
 	parentByNumberQuery,
 	parentCandidatesQuery,
+	readsByPerson,
 	sortOrder,
 	toIssueListViewItems
 } from './issues';
@@ -41,23 +42,10 @@ const milestonesOf = cachedByKey(milestonesQuery);
 const deletedIssuesOf = cachedByKey(deletedIssuesQuery);
 const parentCandidatesOf = cachedByKey((db, of) => parentCandidatesQuery(db, of));
 
-/**
- * 一覧の 1 ページ。番号の順は索引（プロジェクト・番号）の順に読み、1 ページ分で止まるので、そのまま引く。
- * ほかの並び順と担当者・登録者での絞り込み（issue_assignee・issue_reporter_idx から読む）では、SQLite は条件に合う
- * すべての課題で画面に出す列（担当者・カテゴリーの名前など）を作ってから並べるので、1 ページ分の ID を先に選んでから
- * 列を引く（D1 の読み取りが減る）
- */
-function listPageQuery(
-	db: DB,
-	where: SQL | undefined,
-	sort: IssueSort,
-	page: { limit: number | Placeholder; offset: number | Placeholder },
-	filters: ListFilters
-) {
-	const order = sortOrder(sort);
-	const byIndex = !!filters.assigneeIds?.some((v) => v !== 'none') || !!filters.reporterIds?.length;
-	if (sort.key === 'number' && !byIndex)
-		return issueListViewQuery(db, where, order).limit(page.limit).offset(page.offset);
+type PageWindow = { limit: number | Placeholder; offset: number | Placeholder };
+
+/** 1 ページ分の課題の ID だけを先に選ぶ条件（id IN (…)）。列は、この条件で絞った後に引く */
+export function pageIdsCond(db: DB, where: SQL | undefined, order: SQL[], page: PageWindow) {
 	const ids = db
 		.select({ id: issue.id })
 		.from(issue)
@@ -65,7 +53,25 @@ function listPageQuery(
 		.orderBy(...order)
 		.limit(page.limit)
 		.offset(page.offset);
-	return issueListViewQuery(db, inList(issue.id, ids), order);
+	return inList(issue.id, ids);
+}
+
+/**
+ * 一覧の 1 ページ。番号の順は索引（プロジェクト・番号）の順に読み、1 ページ分で止まるので、そのまま引く。
+ * ほかの並び順と、人の索引から読む絞り込み（readsByPerson）では、SQLite は条件に合うすべての課題で画面に出す列
+ * （担当者・カテゴリーの名前など）を作ってから並べるので、1 ページ分の ID を先に選んでから列を引く（D1 の読み取りが減る）
+ */
+function listPageQuery(
+	db: DB,
+	where: SQL | undefined,
+	sort: IssueSort,
+	page: PageWindow,
+	filters: ListFilters
+) {
+	const order = sortOrder(sort);
+	if (sort.key === 'number' && !readsByPerson(filters))
+		return issueListViewQuery(db, where, order).limit(page.limit).offset(page.offset);
+	return issueListViewQuery(db, pageIdsCond(db, where, order, page), order);
 }
 
 /** 条件に合う課題の数（課題一覧と API の一覧で使う） */

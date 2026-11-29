@@ -165,6 +165,17 @@ describe('api issues', () => {
 		expect(await list('status=todo&status=done')).toEqual([3, 2, 1]);
 		expect(await list('dueTo=2026-11-10')).toEqual([2]);
 		expect(await list('due=overdue')).toEqual([2]);
+		// 担当者・登録者で絞るときも limit・offset でページを送れ、total は絞り込み後の件数
+		const paged = await listApiIssues(
+			ctx,
+			'ACME',
+			new URLSearchParams(`reporterId=${a.id}&limit=1&offset=1`)
+		);
+		expect(paged.items.map((i) => i.number)).toEqual([1]);
+		expect(paged.total).toBe(2);
+		const before = roundTrips(db);
+		await listApiIssues(ctx, 'ACME', new URLSearchParams(`assigneeId=${a.id}&assigneeId=${b.id}`));
+		expect(roundTrips(db) - before).toBe(1);
 	});
 
 	it('不正な priority・due・日付、100 個超、due=range 以外の日付は validation', async () => {

@@ -15,8 +15,15 @@ import { apiUser } from '../api';
 import type { AppContext } from '../context';
 import { getCommentRows } from './comments';
 import { DEFAULT_ISSUE_SORT } from '#lib/issue-sort.ts';
-import { listFilterConds, getIssue, issueListQuery, sortOrder, toIssueListItems } from './issues';
-import { countQuery, onlyStatusFilter, statusCountQuery } from './issue-list';
+import {
+	listFilterConds,
+	getIssue,
+	issueListQuery,
+	readsByPerson,
+	sortOrder,
+	toIssueListItems
+} from './issues';
+import { countQuery, onlyStatusFilter, pageIdsCond, statusCountQuery } from './issue-list';
 import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { listIssueTypes, listMilestones, listCategories, listStatuses } from './issue-fields';
 import { listAssignableUsers, listProjects, requireProject, type ProjectRow } from './projects';
@@ -168,9 +175,13 @@ export async function listApiIssues(ctx: AppContext, key: string, query: URLSear
 	const filters = parseApiListFilters(query, todayJst());
 	const { db } = ctx;
 	const where = listFilterConds(key, ofProject(db, key), filters);
+	const order = sortOrder(DEFAULT_ISSUE_SORT);
 	const [access, rows, [{ total }]] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
-		issueListQuery(db, where, sortOrder(DEFAULT_ISSUE_SORT)).limit(limit).offset(offset),
+		// 人の索引から読むときは、1 ページ分の ID を先に選ぶ（課題一覧の listPageQuery と同じ）
+		readsByPerson(filters)
+			? issueListQuery(db, pageIdsCond(db, where, order, { limit, offset }), order)
+			: issueListQuery(db, where, order).limit(limit).offset(offset),
 		onlyStatusFilter(filters)
 			? statusCountQuery(db, ofProject(db, key), filters.statuses)
 			: countQuery(db, where)

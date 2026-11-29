@@ -452,6 +452,17 @@ function doneSide(statuses: string[] | undefined | null): boolean | undefined {
  *   どちらで読んでも、読む行はその人たちの課題の数）
  * カンバン・タイムラインはプロジェクトの索引で並べて読むので、こちらは使わない
  */
+/**
+ * listFilterConds が、プロジェクトの索引ではなく人の索引（担当者は issue_assignee、登録者は issue_reporter_idx）から
+ * 課題を読むか。担当者に未割当を含むときは、担当者のいない課題が索引にないのでプロジェクトの索引から読む。
+ * 人の索引から読むと、SQLite は当たった課題すべてで一覧の列を作ってから並べるので、一覧のページは
+ * 1 ページ分の ID を先に選んでから列を引く（課題一覧の listPageQuery、API の listApiIssues）
+ */
+export function readsByPerson(filters: ListFilters): boolean {
+	const { ids, none } = splitNone(filters.assigneeIds);
+	return (ids.length > 0 && !none) || !!filters.reporterIds?.length;
+}
+
 export function listFilterConds(
 	projectKey: string,
 	of: ProjectCond,
@@ -460,10 +471,9 @@ export function listFilterConds(
 	const statuses = effectiveStatuses(filters);
 	const { ids: assigneeUsers, none: unassigned } = splitNone(filters.assigneeIds);
 	const byAssignee = assigneeUsers.length > 0 && !unassigned;
-	const byReporter = !byAssignee && !!filters.reporterIds?.length;
 	const done = doneSide(statuses);
 	return issueConds(projectKey, filters, {
-		project: byAssignee || byReporter ? of(sql`+${issue.projectId}`) : of(issue.projectId),
+		project: readsByPerson(filters) ? of(sql`+${issue.projectId}`) : of(issue.projectId),
 		status:
 			statuses === null
 				? sql`0`

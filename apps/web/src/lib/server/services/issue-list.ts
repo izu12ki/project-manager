@@ -1,6 +1,12 @@
 // 課題一覧・起票の画面に要る行を 1 回の batch（D1 への 1 往復）で引く。方式は project-access.ts の先頭を参照
 import { and, eq, ne, sql, type Placeholder, type SQL } from 'drizzle-orm';
 import { DONE_STATUS } from '#lib/labels.ts';
+import {
+	isDefaultListFilters,
+	normalizeStatuses,
+	onlyKeys,
+	type ListFilters
+} from '#lib/issue-filters.ts';
 import { DEFAULT_ISSUE_SORT, type IssueSort } from '#lib/issue-sort.ts';
 import { ISSUE_PAGE_SIZE } from '#lib/pagination.ts';
 import { authorize } from '../authz';
@@ -16,9 +22,9 @@ import {
 	issueListViewQuery,
 	parentByNumberQuery,
 	parentCandidatesQuery,
+	readsByPerson,
 	sortOrder,
-	toIssueListViewItems,
-	type IssueFilters
+	toIssueListViewItems
 } from './issues';
 import {
 	cachedByKey,
@@ -36,22 +42,10 @@ const milestonesOf = cachedByKey(milestonesQuery);
 const deletedIssuesOf = cachedByKey(deletedIssuesQuery);
 const parentCandidatesOf = cachedByKey((db, of) => parentCandidatesQuery(db, of));
 
-/**
- * 一覧の 1 ページ。番号の順は索引（プロジェクト・番号）の順に読み、1 ページ分で止まるので、そのまま引く。
- * ほかの並び順と担当者での絞り込み（issue_assignee から読む）では、SQLite は条件に合うすべての課題で画面に出す列
- * （担当者・カテゴリーの名前など）を作ってから並べるので、1 ページ分の ID を先に選んでから列を引く（D1 の読み取りが減る）
- */
-function listPageQuery(
-	db: DB,
-	where: SQL | undefined,
-	sort: IssueSort,
-	page: { limit: number | Placeholder; offset: number | Placeholder },
-	filters: IssueFilters
-) {
-	const order = sortOrder(sort);
-	const byAssignee = !!filters.assigneeId && filters.assigneeId !== 'none';
-	if (sort.key === 'number' && !byAssignee)
-		return issueListViewQuery(db, where, order).limit(page.limit).offset(page.offset);
+type PageWindow = { limit: number | Placeholder; offset: number | Placeholder };
+
+/** 1 ページ分の課題の ID だけを先に選ぶ条件（id IN (…)）。列は、この条件で絞った後に引く */
+export function pageIdsCond(db: DB, where: SQL | undefined, order: SQL[], page: PageWindow) {
 	const ids = db
 		.select({ id: issue.id })
 		.from(issue)
@@ -59,7 +53,25 @@ function listPageQuery(
 		.orderBy(...order)
 		.limit(page.limit)
 		.offset(page.offset);
-	return issueListViewQuery(db, inList(issue.id, ids), order);
+	return inList(issue.id, ids);
+}
+
+/**
+ * 一覧の 1 ページ。番号の順は索引（プロジェクト・番号）の順に読み、1 ページ分で止まるので、そのまま引く。
+ * ほかの並び順と、人の索引から読む絞り込み（readsByPerson）では、SQLite は条件に合うすべての課題で画面に出す列
+ * （担当者・カテゴリーの名前など）を作ってから並べるので、1 ページ分の ID を先に選んでから列を引く（D1 の読み取りが減る）
+ */
+function listPageQuery(
+	db: DB,
+	where: SQL | undefined,
+	sort: IssueSort,
+	page: PageWindow,
+	filters: ListFilters
+) {
+	const order = sortOrder(sort);
+	if (sort.key === 'number' && !readsByPerson(filters))
+		return issueListViewQuery(db, where, order).limit(page.limit).offset(page.offset);
+	return issueListViewQuery(db, pageIdsCond(db, where, order, page), order);
 }
 
 /** 条件に合う課題の数（課題一覧と API の一覧で使う） */
@@ -71,40 +83,39 @@ export function countQuery(db: DB, where: SQL | undefined) {
 }
 
 /** ステータス以外で絞っていないか（キーワード・担当者なども含めて、ステータスのほかに条件がない） */
-export const onlyStatusFilter = (filters: IssueFilters) =>
-	Object.entries(filters).every(([k, v]) => k === 'status' || v === undefined || v === false);
+export const onlyStatusFilter = (filters: ListFilters) => onlyKeys(filters, ['statuses']);
 
 /**
- * ステータスだけで絞った課題の数（status が undefined ならすべて、'open' なら完了以外）。
+ * ステータスだけで絞った課題の数（statuses が undefined ならすべて、['open'] なら完了以外、ほかは選んだステータス）。
  * 課題を数えずに、トリガーが保つプロジェクト・ステータスごとの数（project_issue_count）を足す（読む行はステータスの数だけ）
  */
-export function statusCountQuery(db: DB, of: ProjectCond, status: string | undefined) {
+export function statusCountQuery(db: DB, of: ProjectCond, statuses: string[] | undefined) {
+	const s = normalizeStatuses(statuses ?? []);
 	return db
 		.select({ total: sql<number>`coalesce(sum(${projectIssueCount.n}), 0)`.as('issue_total') })
 		.from(projectIssueCount)
 		.where(
 			and(
 				of(projectIssueCount.projectId),
-				status === undefined
+				s === undefined
 					? undefined
-					: status === 'open'
+					: s[0] === 'open'
 						? ne(projectIssueCount.status, DONE_STATUS)
-						: eq(projectIssueCount.status, status)
+						: s.length === 1
+							? eq(projectIssueCount.status, s[0])
+							: inList(projectIssueCount.status, s)
 			)
 		);
 }
 
-/** 一覧を開いたときの絞り込み（完了以外）。画面の既定と同じにする（routes/projects/[key]/+page.server.ts） */
-const DEFAULT_LIST_FILTERS: IssueFilters = { status: 'open' };
-const isDefaultFilters = (filters: IssueFilters) =>
-	filters.status === DEFAULT_LIST_FILTERS.status &&
-	Object.entries(filters).every(([k, v]) => k === 'status' || v === undefined);
+/** 一覧を開いたときの絞り込み（完了以外）。画面の既定と同じにする（#lib/issue-filters.ts の parseListFilters） */
+const DEFAULT_LIST_FILTERS: ListFilters = { statuses: ['open'] };
 
 // 既定の絞り込みの一覧（一覧を開いたとき）の 1 ページと件数は、並び順ごとに組み立てを使い回す。
 // ほかの絞り込みでは値によって文の形が変わる（'none' など）ので、そのときは毎回組み立てる。
 // listFilterConds のキーはキーワード検索にだけ使うので、既定の絞り込みでは使われない
 const defaultCount = cachedRead(['key'], (db, p) =>
-	statusCountQuery(db, ofProject(db, p.key), DEFAULT_LIST_FILTERS.status)
+	statusCountQuery(db, ofProject(db, p.key), DEFAULT_LIST_FILTERS.statuses)
 );
 const defaultPages = new Map<string, ReturnType<typeof defaultPageRead>>();
 function defaultPageRead(sort: IssueSort) {
@@ -134,13 +145,13 @@ defaultPage(DEFAULT_ISSUE_SORT);
 export async function getIssueListRows(
 	ctx: AppContext,
 	key: string,
-	filters: IssueFilters,
+	filters: ListFilters,
 	sort: IssueSort,
 	page = 1
 ) {
 	const { db } = ctx;
 	const offset = (page - 1) * ISSUE_PAGE_SIZE;
-	const filtered = !isDefaultFilters(filters);
+	const filtered = !isDefaultListFilters(filters);
 	const where = filtered ? listFilterConds(key, ofProject(db, key), filters) : undefined;
 	const [access, issues, [{ total }], assignees, categories, milestones, deletedIssues] =
 		await ctx.readBatch([
@@ -151,7 +162,7 @@ export async function getIssueListRows(
 			!filtered
 				? defaultCount(db, { key })
 				: onlyStatusFilter(filters)
-					? statusCountQuery(db, ofProject(db, key), filters.status)
+					? statusCountQuery(db, ofProject(db, key), filters.statuses)
 					: countQuery(db, where),
 			assignableOf(db, key),
 			categoriesOf(db, key),

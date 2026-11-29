@@ -1,5 +1,14 @@
 import * as v from 'valibot';
-import type { Status } from '#lib/labels.ts';
+import {
+	DUE_KINDS,
+	FILTER_PARAMS,
+	FILTER_VALUES_MAX,
+	isYmd,
+	parseListFilters,
+	type DueKind,
+	type ListFilters
+} from '#lib/issue-filters.ts';
+import { PRIORITIES, todayJst, type Priority } from '#lib/labels.ts';
 import { AppError } from '../errors';
 import { parse } from '../validation';
 import { apiUser } from '../api';
@@ -10,11 +19,11 @@ import {
 	listFilterConds,
 	getIssue,
 	issueListQuery,
+	readsByPerson,
 	sortOrder,
-	toIssueListItems,
-	type IssueFilters
+	toIssueListItems
 } from './issues';
-import { countQuery, onlyStatusFilter, statusCountQuery } from './issue-list';
+import { countQuery, onlyStatusFilter, pageIdsCond, statusCountQuery } from './issue-list';
 import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { listIssueTypes, listMilestones, listCategories, listStatuses } from './issue-fields';
 import { listAssignableUsers, listProjects, requireProject, type ProjectRow } from './projects';
@@ -126,6 +135,34 @@ const ListQuery = v.object({
 	offset: intParam(0, Number.MAX_SAFE_INTEGER, 'offset は 0 以上の整数で指定してください')
 });
 
+/** 複数の値を取る API のクエリ（同じ名前の繰り返し） */
+const MULTI_PARAMS = ['status', 'priority', ...Object.values(FILTER_PARAMS.api)];
+
+/**
+ * API の一覧の絞り込み。画面と違い、不正な値は捨てずに 400（validation）にする。
+ * 空の値（`priority=` など）は、どの項目も指定しなかったのと同じに扱う（parseListFilters と同じ）。
+ * 通れば parseListFilters と同じ（ステータスの既定はすべて）。today は 'YYYY-MM-DD'（JST）
+ */
+export function parseApiListFilters(query: URLSearchParams, today: string): ListFilters {
+	const fail = (message: string): never => {
+		throw new AppError('validation', message);
+	};
+	const values = (name: string) => query.getAll(name).filter(Boolean);
+	for (const name of MULTI_PARAMS)
+		if (values(name).length > FILTER_VALUES_MAX)
+			fail(`${name} は ${FILTER_VALUES_MAX} 個まで指定できます`);
+	if (values('priority').some((p) => !PRIORITIES.includes(p as Priority)))
+		fail(`priority は ${PRIORITIES.join('・')} のいずれかで指定してください`);
+	const due = query.get('due');
+	if (due && !DUE_KINDS.includes(due as DueKind))
+		fail(`due は ${DUE_KINDS.join('・')} のいずれかで指定してください`);
+	const dates = ['dueFrom', 'dueTo'].map((n) => query.get(n)).filter((d): d is string => !!d);
+	if (dates.some((d) => !isYmd(d))) fail('dueFrom・dueTo は YYYY-MM-DD の日付で指定してください');
+	if (dates.length > 0 && due && due !== 'range')
+		fail('dueFrom・dueTo は due=range のときだけ指定できます');
+	return parseListFilters(query, today, 'api');
+}
+
 /**
  * API の課題一覧。そのページの分と件数だけを、プロジェクトの確認と合わせて 1 回の batch（D1 への 1 往復）で読む。
  * 全件を読んでから切り出すと、課題の多いプロジェクトで 1 回ごとの D1 の読み取りと CPU 時間が課題の数だけ増えるため
@@ -135,21 +172,18 @@ export async function listApiIssues(ctx: AppContext, key: string, query: URLSear
 		limit: query.get('limit') ?? undefined,
 		offset: query.get('offset') ?? undefined
 	});
-	const filters: IssueFilters = {
-		status: (query.get('status') || undefined) as Status | undefined,
-		assigneeId: query.get('assigneeId') || undefined,
-		typeId: query.get('typeId') || undefined,
-		categoryId: query.get('categoryId') || undefined,
-		milestoneId: query.get('milestoneId') || undefined,
-		q: query.get('q') || undefined
-	};
+	const filters = parseApiListFilters(query, todayJst());
 	const { db } = ctx;
 	const where = listFilterConds(key, ofProject(db, key), filters);
+	const order = sortOrder(DEFAULT_ISSUE_SORT);
 	const [access, rows, [{ total }]] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
-		issueListQuery(db, where, sortOrder(DEFAULT_ISSUE_SORT)).limit(limit).offset(offset),
+		// 人の索引から読むときは、1 ページ分の ID を先に選ぶ（課題一覧の listPageQuery と同じ）
+		readsByPerson(filters)
+			? issueListQuery(db, pageIdsCond(db, where, order, { limit, offset }), order)
+			: issueListQuery(db, where, order).limit(limit).offset(offset),
 		onlyStatusFilter(filters)
-			? statusCountQuery(db, ofProject(db, key), filters.status)
+			? statusCountQuery(db, ofProject(db, key), filters.statuses)
 			: countQuery(db, where)
 	]);
 	const p = checkProjectAccess(ctx, access);

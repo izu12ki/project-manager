@@ -13,6 +13,7 @@ import {
 	getApiIssue,
 	getProjectDetail,
 	listApiIssues,
+	parseApiListFilters,
 	listProjectSummaries,
 	toBulkServiceInput,
 	toServiceInput
@@ -134,6 +135,94 @@ describe('api issues', () => {
 		expect(await numbers('categoryId=c2')).toEqual([1]);
 		expect(await numbers('categoryId=none')).toEqual([2]);
 		expect((await getApiIssue(ctx, 'ACME', 1)).categoryIds).toEqual(['c1', 'c2']);
+	});
+
+	it('同じ名前の繰り返しで複数指定でき、1 つだけの書き方も使える', async () => {
+		const admin = await seedUser(db, 'admin');
+		const a = await seedUser(db, 'member', 'A');
+		const b = await seedUser(db, 'member', 'B');
+		await seedProject(db, { members: [a, b] });
+		await createIssue(ctxOf(base, a), 'ACME', { title: '1', assigneeIds: [a.id] });
+		await createIssue(ctxOf(base, b), 'ACME', {
+			title: '2',
+			assigneeIds: [b.id],
+			priority: 'high',
+			dueDate: '2026-11-10'
+		});
+		await createIssue(ctxOf(base, a), 'ACME', { title: '3', status: 'done' });
+		const ctx = ctxOf(base, admin);
+		const list = async (q: string) => {
+			const r = await listApiIssues(ctx, 'ACME', new URLSearchParams(q));
+			expect(r.total, q).toBe(r.items.length);
+			return r.items.map((i) => i.number);
+		};
+		expect(await list(`assigneeId=${a.id}&assigneeId=${b.id}`)).toEqual([2, 1]);
+		expect(await list(`assigneeId=${a.id}`)).toEqual([1]);
+		expect(await list(`reporterId=${a.id}`)).toEqual([3, 1]);
+		expect(await list('priority=high&priority=none')).toEqual([3, 2, 1]);
+		expect(await list('priority=high')).toEqual([2]);
+		expect(await list('status=open&due=none')).toEqual([1]);
+		expect(await list('status=todo&status=done')).toEqual([3, 2, 1]);
+		expect(await list('dueTo=2026-11-10')).toEqual([2]);
+		expect(await list('due=overdue')).toEqual([2]);
+		// 担当者・登録者で絞るときも limit・offset でページを送れ、total は絞り込み後の件数
+		const paged = await listApiIssues(
+			ctx,
+			'ACME',
+			new URLSearchParams(`reporterId=${a.id}&limit=1&offset=1`)
+		);
+		expect(paged.items.map((i) => i.number)).toEqual([1]);
+		expect(paged.total).toBe(2);
+		const before = roundTrips(db);
+		await listApiIssues(ctx, 'ACME', new URLSearchParams(`assigneeId=${a.id}&assigneeId=${b.id}`));
+		expect(roundTrips(db) - before).toBe(1);
+	});
+
+	it('不正な priority・due・日付、100 個超、due=range 以外の日付は validation', async () => {
+		const admin = await seedUser(db, 'admin');
+		await seedProject(db);
+		const ctx = ctxOf(base, admin);
+		const cases: [string, string][] = [
+			[
+				'priority=bogus',
+				'priority は none・low・medium・high・urgent のいずれかで指定してください'
+			],
+			['due=later', 'due は overdue・week・month・range・none のいずれかで指定してください'],
+			['due=range&dueFrom=2026-02-30', 'dueFrom・dueTo は YYYY-MM-DD の日付で指定してください'],
+			['dueTo=2026/11/30', 'dueFrom・dueTo は YYYY-MM-DD の日付で指定してください'],
+			['due=week&dueTo=2026-11-30', 'dueFrom・dueTo は due=range のときだけ指定できます'],
+			[
+				Array.from({ length: 101 }, (_, i) => `assigneeId=u${i}`).join('&'),
+				'assigneeId は 100 個まで指定できます'
+			],
+			[
+				Array.from({ length: 101 }, (_, i) => `status=s${i}`).join('&'),
+				'status は 100 個まで指定できます'
+			]
+		];
+		for (const [q, message] of cases)
+			await expect(
+				listApiIssues(ctx, 'ACME', new URLSearchParams(q)),
+				q.slice(0, 40)
+			).rejects.toMatchObject({ code: 'validation', message });
+	});
+
+	it('空の値は、どの項目も指定しなかったのと同じ（400 にしない）', () => {
+		const parse = (q: string) => parseApiListFilters(new URLSearchParams(q), '2026-11-29');
+		expect(parse('priority=&assigneeId=&status=&due=&dueFrom=&dueTo=')).toEqual({});
+		expect(parse('priority=&priority=high')).toEqual({ priorities: ['high'] });
+		expect(parse('due=week&dueFrom=&dueTo=')).toEqual({
+			due: { kind: 'week', from: '2026-11-23', to: '2026-11-29' }
+		});
+	});
+
+	it('parseApiListFilters は dueFrom だけで range になる', () => {
+		expect(parseApiListFilters(new URLSearchParams('dueFrom=2026-11-01'), '2026-11-29')).toEqual({
+			due: { kind: 'range', from: '2026-11-01' }
+		});
+		expect(parseApiListFilters(new URLSearchParams('due=week'), '2026-11-29')).toEqual({
+			due: { kind: 'week', from: '2026-11-23', to: '2026-11-29' }
+		});
 	});
 
 	it('削除済み課題の取得は not_found', async () => {

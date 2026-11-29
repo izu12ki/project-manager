@@ -42,7 +42,10 @@ curl -sS "$PM_API_URL/api/v1/me" -H "Authorization: Bearer $PM_API_KEY"
 ## 修正の手順
 
 1. 手順 1・2 と同じく、接続とプロジェクトの情報を確認する。
-2. `GET /api/v1/projects/{key}/issues` で課題を取得し、絞り込み（`status`、`assigneeId`、`q` など）で対象を特定する。件数が多いときは `limit` と `offset` で全件取る。
+2. `GET /api/v1/projects/{key}/issues` で課題を取得し、絞り込み（`status`、`assigneeId`、`reporterId`、`due`、`q` など）で対象を特定する。同じ名前を繰り返すと複数指定になる。件数が多いときは `limit` と `offset` で全件取る。例:
+   - 自分が登録した期限切れの課題: `reporterId=<GET /api/v1/me の id>&due=overdue`
+   - 2 人のどちらかが担当の、完了以外の課題: `assigneeId=<id>&assigneeId=<id>&status=open`
+   - 今週が期限の課題: `due=week`。期間なら `dueFrom=2026-12-01&dueTo=2026-12-15`
 3. 変更前後が分かる表（課題キー、項目、現在の値、新しい値）をユーザーに見せ、承認を得る。
 4. `PATCH /api/v1/projects/{key}/issues/bulk` で更新する。各要素に `number` と変更する項目だけを入れる。100 件ずつに分け、先に全チャンクを `?dryRun=true` で検証してから書き込む。通信エラーの後は、課題を取得し直して反映済みかを確認する。
 5. 最後に更新した件数と `timelineUrl` を伝える。

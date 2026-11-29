@@ -133,21 +133,23 @@ const MULTI_PARAMS = ['status', 'priority', ...Object.values(FILTER_PARAMS.api)]
 
 /**
  * API の一覧の絞り込み。画面と違い、不正な値は捨てずに 400（validation）にする。
+ * 空の値（`priority=` など）は、どの項目も指定しなかったのと同じに扱う（parseListFilters と同じ）。
  * 通れば parseListFilters と同じ（ステータスの既定はすべて）。today は 'YYYY-MM-DD'（JST）
  */
 export function parseApiListFilters(query: URLSearchParams, today: string): ListFilters {
 	const fail = (message: string): never => {
 		throw new AppError('validation', message);
 	};
+	const values = (name: string) => query.getAll(name).filter(Boolean);
 	for (const name of MULTI_PARAMS)
-		if (query.getAll(name).length > FILTER_VALUES_MAX)
+		if (values(name).length > FILTER_VALUES_MAX)
 			fail(`${name} は ${FILTER_VALUES_MAX} 個まで指定できます`);
-	if (query.getAll('priority').some((p) => !PRIORITIES.includes(p as Priority)))
+	if (values('priority').some((p) => !PRIORITIES.includes(p as Priority)))
 		fail(`priority は ${PRIORITIES.join('・')} のいずれかで指定してください`);
 	const due = query.get('due');
 	if (due && !DUE_KINDS.includes(due as DueKind))
 		fail(`due は ${DUE_KINDS.join('・')} のいずれかで指定してください`);
-	const dates = ['dueFrom', 'dueTo'].map((n) => query.get(n)).filter((d) => d !== null);
+	const dates = ['dueFrom', 'dueTo'].map((n) => query.get(n)).filter((d): d is string => !!d);
 	if (dates.some((d) => !isYmd(d))) fail('dueFrom・dueTo は YYYY-MM-DD の日付で指定してください');
 	if (dates.length > 0 && due && due !== 'range')
 		fail('dueFrom・dueTo は due=range のときだけ指定できます');

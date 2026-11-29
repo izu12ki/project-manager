@@ -131,7 +131,7 @@ curl -sS "$PM_API_URL/api/v1/me" -H "Authorization: Bearer $PM_API_KEY"
 | `range`   | 期限日が `dueFrom`〜`dueTo`（片方だけでもよい）                  |
 | `none`    | 期限日なし                                                       |
 
-次のときは 400: `limit`・`offset` が範囲外、`priority`・`due` が上の値以外、`dueFrom`・`dueTo` が実在する `YYYY-MM-DD` でない、`due` が `range` 以外なのに `dueFrom`・`dueTo` がある、1 つの項目に 100 個を超えて指定した。
+次のときは 400: `limit`・`offset` が範囲外、`priority`・`due` が上の値以外、`dueFrom`・`dueTo` が実在する `YYYY-MM-DD` でない、`due` が `range` 以外なのに `dueFrom`・`dueTo` がある、1 つの項目に 100 個を超えて指定した。値が空のクエリ（`priority=` など）は、指定しなかったのと同じに扱う。
 
 ```json
 {

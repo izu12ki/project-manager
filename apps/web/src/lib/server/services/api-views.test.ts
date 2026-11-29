@@ -196,6 +196,15 @@ describe('api issues', () => {
 			).rejects.toMatchObject({ code: 'validation', message });
 	});
 
+	it('空の値は、どの項目も指定しなかったのと同じ（400 にしない）', () => {
+		const parse = (q: string) => parseApiListFilters(new URLSearchParams(q), '2026-11-29');
+		expect(parse('priority=&assigneeId=&status=&due=&dueFrom=&dueTo=')).toEqual({});
+		expect(parse('priority=&priority=high')).toEqual({ priorities: ['high'] });
+		expect(parse('due=week&dueFrom=&dueTo=')).toEqual({
+			due: { kind: 'week', from: '2026-11-23', to: '2026-11-29' }
+		});
+	});
+
 	it('parseApiListFilters は dueFrom だけで range になる', () => {
 		expect(parseApiListFilters(new URLSearchParams('dueFrom=2026-11-01'), '2026-11-29')).toEqual({
 			due: { kind: 'range', from: '2026-11-01' }

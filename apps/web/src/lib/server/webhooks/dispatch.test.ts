@@ -241,7 +241,26 @@ describe('dispatchWebhooks', () => {
 		expect(posts.map((p) => p.url)).toEqual(['https://hooks.example.com/a']);
 	});
 
-	it('webhook がなければ課題を読まない', async () => {
+	it('1 件の出来事は、webhook と課題を 1 往復で読んで送る', async () => {
+		await seedIssues('x');
+		const before = roundTrips(db);
+		dispatchWebhooks(
+			as(member),
+			{ ...acme, name: 'Acme' },
+			{
+				kind: 'issue_updated',
+				number: 1,
+				changes: [{ field: 'title', from: 'w', to: 'x' }]
+			}
+		);
+		await flush();
+		// 読み取り 1 往復。成功が続く間は失敗の記録も書かない
+		expect(roundTrips(db) - before).toBe(1);
+		expect(posts).toHaveLength(1);
+		expect(posts[0].body.issue).toMatchObject({ key: 'ACME-1', title: 'x', description: '' });
+	});
+
+	it('webhook がなければ 1 往復だけで送らない', async () => {
 		await seedIssues('x');
 		await db.delete(webhook);
 		// webhook の読み取りは呼んだ時点で始まるので、保存を挟まずに直接呼んで数える

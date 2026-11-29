@@ -82,8 +82,9 @@
 	<fieldset class="events">
 		<legend class="label">送る出来事</legend>
 		{#each EVENTS as [value, label] (value)}
+			<!-- defaultChecked: 追加できた後のフォームのリセット（form.reset）で、既定の選択に戻す -->
 			<label class="check">
-				<input type="checkbox" name="events" {value} checked={events.includes(value)} />
+				<input type="checkbox" name="events" {value} defaultChecked={events.includes(value)} />
 				{label}
 			</label>
 		{/each}

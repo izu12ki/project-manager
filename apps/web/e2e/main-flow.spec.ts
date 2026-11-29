@@ -360,6 +360,18 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	const hookRow = page.getByRole('list', { name: 'Webhook の一覧' }).getByRole('listitem');
 	await expect(hookRow).toHaveCount(1);
 	await expect(hookRow).toContainText('送る出来事: すべて');
+	// 追加した後も、次に追加するときの「送る出来事」は既定（すべて）に戻る
+	const addHookForm = page.locator('form[action="?/addWebhook"]');
+	for (const label of ['起票', '更新', 'コメント', '削除'])
+		await expect(addHookForm.getByRole('checkbox', { name: label })).toBeChecked();
+	// https でない URL はサーバーで断り、理由を出す（ブラウザの type="url" は通る）
+	await page.getByLabel('名前', { exact: true }).fill('平文');
+	await page.getByLabel('URL', { exact: true }).fill('http://hooks.example.com/x');
+	await addHookForm.getByRole('button', { name: '追加' }).click();
+	await expect(page.getByRole('alert')).toContainText(
+		'URL は https:// で始めてください（http:// は localhost だけ）'
+	);
+	await expect(hookRow).toHaveCount(1);
 	await hookRow.getByRole('button', { name: 'テスト送信' }).click();
 	await expect(hookRow.getByRole('status')).toHaveText('テスト送信: 成功（HTTP 200）');
 	expect(hookDeliveries.map((d) => d.headers['x-pm-event'])).toEqual(['ping']);

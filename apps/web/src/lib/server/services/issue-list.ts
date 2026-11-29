@@ -1,7 +1,12 @@
 // 課題一覧・起票の画面に要る行を 1 回の batch（D1 への 1 往復）で引く。方式は project-access.ts の先頭を参照
 import { and, eq, ne, sql, type Placeholder, type SQL } from 'drizzle-orm';
 import { DONE_STATUS } from '#lib/labels.ts';
-import { isDefaultListFilters, normalizeStatuses, type ListFilters } from '#lib/issue-filters.ts';
+import {
+	isDefaultListFilters,
+	normalizeStatuses,
+	onlyKeys,
+	type ListFilters
+} from '#lib/issue-filters.ts';
 import { DEFAULT_ISSUE_SORT, type IssueSort } from '#lib/issue-sort.ts';
 import { ISSUE_PAGE_SIZE } from '#lib/pagination.ts';
 import { authorize } from '../authz';
@@ -72,8 +77,7 @@ export function countQuery(db: DB, where: SQL | undefined) {
 }
 
 /** ステータス以外で絞っていないか（キーワード・担当者なども含めて、ステータスのほかに条件がない） */
-export const onlyStatusFilter = (filters: ListFilters) =>
-	Object.entries(filters).every(([k, v]) => k === 'statuses' || v === undefined || v === false);
+export const onlyStatusFilter = (filters: ListFilters) => onlyKeys(filters, ['statuses']);
 
 /**
  * ステータスだけで絞った課題の数（statuses が undefined ならすべて、['open'] なら完了以外、ほかは選んだステータス）。

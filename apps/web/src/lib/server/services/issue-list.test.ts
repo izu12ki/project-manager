@@ -21,7 +21,7 @@ import {
 	listIssueTypes,
 	listMilestones
 } from './issue-fields';
-import { getIssueListRows, getNewIssueRows } from './issue-list';
+import { getIssueListRows, getNewIssueRows, onlyStatusFilter } from './issue-list';
 import {
 	createIssue,
 	deleteIssue,
@@ -374,6 +374,13 @@ describe('getIssueListRows', () => {
 			[{ reporterIds: [member.id], statuses: ['done'] }, [5]],
 			[{ reporterIds: [member.id], assigneeIds: [guest.id] }, [1]]
 		]);
+	});
+
+	it('日付のない「期間を指定」は、ステータスだけの絞り込みとして数える（件数を課題から数えない）', async () => {
+		expect(onlyStatusFilter({ statuses: ['open'], due: { kind: 'range' } })).toBe(true);
+		expect(onlyStatusFilter({ due: { kind: 'range', from: '2026-11-01' } })).toBe(false);
+		expect(onlyStatusFilter({ due: { kind: 'none' } })).toBe(false);
+		await expectNumbers([[{ statuses: ['open'], due: { kind: 'range' } }, [3, 2, 1]]]);
 	});
 
 	it('複数の値・登録者・期限日で絞っても D1 への往復は 1 回', async () => {

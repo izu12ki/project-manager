@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	detailFilterCount,
+	hasDueFilter,
 	isDefaultListFilters,
 	isYmd,
 	parseListFilters,
@@ -142,5 +143,17 @@ describe('isDefaultListFilters / detailFilterCount', () => {
 		expect(isDefaultListFilters({ statuses: ['open'], q: 'x' })).toBe(false);
 		expect(detailFilterCount({ reporterIds: ['u1'], due: { kind: 'none' } })).toBe(2);
 		expect(detailFilterCount({ assigneeIds: ['u1'] })).toBe(0);
+	});
+
+	it('日付のない「期間を指定」は絞り込みに数えない', () => {
+		expect(isDefaultListFilters({ statuses: ['open'], due: { kind: 'range' } })).toBe(true);
+		expect(
+			isDefaultListFilters({ statuses: ['open'], due: { kind: 'range', to: '2026-11-30' } })
+		).toBe(false);
+		expect(detailFilterCount({ due: { kind: 'range' } })).toBe(0);
+		expect(detailFilterCount({ due: { kind: 'range', from: '2026-11-01' } })).toBe(1);
+		expect(hasDueFilter({ kind: 'range' })).toBe(false);
+		expect(hasDueFilter({ kind: 'none' })).toBe(true);
+		expect(hasDueFilter(undefined)).toBe(false);
 	});
 });

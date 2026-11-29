@@ -154,16 +154,34 @@ export function parseListFilters(
 	return f;
 }
 
+/**
+ * 期限日で実際に絞るか。「期間を指定」を選んだだけで日付がまだないときは絞らない
+ * （画面が「期間を指定」のままでいられるよう、kind は ListFilters に残している）
+ */
+export function hasDueFilter(due: DueFilter | undefined): boolean {
+	return !!due && (due.kind !== 'range' || !!due.from || !!due.to);
+}
+
+/**
+ * ステータスのほかに絞る条件がないか。keep はほかに条件として数えないキー。
+ * 値のない項目（undefined・false）と、日付のない「期間を指定」は条件に数えない
+ */
+export function onlyKeys(f: ListFilters, keep: (keyof ListFilters)[]): boolean {
+	return Object.entries(f).every(
+		([k, v]) =>
+			keep.includes(k as keyof ListFilters) ||
+			v === undefined ||
+			v === false ||
+			(k === 'due' && !hasDueFilter(v as DueFilter))
+	);
+}
+
 /** 一覧を開いたときの絞り込み（完了以外だけ）か */
 export function isDefaultListFilters(f: ListFilters): boolean {
-	return (
-		f.statuses?.length === 1 &&
-		f.statuses[0] === 'open' &&
-		Object.entries(f).every(([k, v]) => k === 'statuses' || v === undefined)
-	);
+	return f.statuses?.length === 1 && f.statuses[0] === 'open' && onlyKeys(f, ['statuses']);
 }
 
 /** 「詳細な条件」（登録者・期限日）で絞っている数 */
 export function detailFilterCount(f: ListFilters): number {
-	return (f.reporterIds?.length ? 1 : 0) + (f.due ? 1 : 0);
+	return (f.reporterIds?.length ? 1 : 0) + (hasDueFilter(f.due) ? 1 : 0);
 }

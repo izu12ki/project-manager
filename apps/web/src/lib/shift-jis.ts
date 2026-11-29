@@ -17,7 +17,8 @@ const EXTRA: [number, number][] = [
 	[0x00a2, 0x8191], // ¢
 	[0x00a3, 0x8192], // £
 	[0x00ac, 0x81ca], // ¬
-	[0x2014, 0x815c] // —
+	[0x2014, 0x815c], // —
+	[0x00a0, 0x20] // ノーブレークスペース（Mac の Option+Space）は空白に
 ];
 
 let table: Map<number, number> | undefined;
@@ -44,13 +45,18 @@ function buildTable(): Map<number, number> {
 	return t;
 }
 
-/** 表にない字は「?」にし、その数（コードポイント単位）を replaced に返す */
+/**
+ * 表にない字は「?」にし、その数（コードポイント単位）を replaced に返す。
+ * 濁点・半濁点などが分かれた字（Mac のファイル名に多い NFD の「カ」＋「゙」）は、合わせた字（NFC）にしてから変換する。
+ * 文全体を NFC にはしない（CJK 互換漢字が統合漢字に置き換わり、CP932 にある字が別の字になるため）
+ */
 export function encodeShiftJis(text: string): { bytes: Uint8Array; replaced: number } {
 	table ??= buildTable();
-	const out = new Uint8Array(text.length * 2);
+	const composed = text.replace(/\P{M}\p{M}+/gu, (s) => s.normalize('NFC'));
+	const out = new Uint8Array(composed.length * 2);
 	let n = 0;
 	let replaced = 0;
-	for (const ch of text) {
+	for (const ch of composed) {
 		const b = table.get(ch.codePointAt(0) ?? 0);
 		if (b === undefined) {
 			out[n++] = REPLACEMENT;

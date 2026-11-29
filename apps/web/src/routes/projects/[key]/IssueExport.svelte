@@ -7,8 +7,10 @@
 		collectExport,
 		collectIds,
 		EXPORT_MAX_ISSUES,
+		ExportListChangedError,
 		overLimitMessage
 	} from '#lib/issue-export.ts';
+	import { downloadFile } from '#lib/download.ts';
 	import { encodeShiftJis } from '#lib/shift-jis.ts';
 	import { exportComments, exportIssueIds, exportIssues } from './issue-export.remote';
 
@@ -38,24 +40,14 @@
 		dialog?.showModal();
 	}
 
-	/** 400 はサーバーの文言（件数の上限など）を出し、それ以外は決まった文を出す */
+	/** 400 はサーバーの文言（件数の上限など）を、一覧が変わり続けたときはその旨を出し、それ以外は決まった文を出す */
 	const failure = (err: unknown) => {
+		if (err instanceof ExportListChangedError) return err.message;
 		const { status, body } = (err ?? {}) as { status?: number; body?: { message?: string } };
 		return status === 400 && body?.message
 			? body.message
 			: 'CSV を出力できませんでした。もう一度お試しください';
 	};
-
-	function save(bytes: BlobPart, filename: string) {
-		const url = URL.createObjectURL(new Blob([bytes], { type: 'text/csv' }));
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = filename;
-		// 文書に足さずに押しても保存が始まる（今のブラウザ）
-		a.click();
-		// クリックで保存が始まった後に解放する
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
-	}
 
 	async function run() {
 		const key = project.key;
@@ -87,12 +79,14 @@
 			);
 			const csv = backlogExportCsv(project, issues, comments);
 			let replaced = 0;
+			const filename = exportFileName(key, new Date());
 			if (encoding === 'sjis') {
 				const encoded = encodeShiftJis(csv);
 				replaced = encoded.replaced;
-				save(encoded.bytes as BlobPart, exportFileName(key, new Date()));
+				downloadFile([encoded.bytes as BlobPart], filename, 'text/csv');
 			} else {
-				save(new TextEncoder().encode('﻿' + csv) as BlobPart, exportFileName(key, new Date()));
+				// UTF-8 は先頭に BOM を付ける（Excel が UTF-8 と判断できるように）
+				downloadFile(['\ufeff', csv], filename, 'text/csv');
 			}
 			if (replaced > 0)
 				notice = `Shift_JIS にない文字 ${count(replaced)} 個を「?」にしました。UTF-8 なら、そのまま出せます`;

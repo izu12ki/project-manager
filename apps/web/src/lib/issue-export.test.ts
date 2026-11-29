@@ -8,6 +8,7 @@ import {
 	EXPORT_ID_PAGE,
 	EXPORT_ISSUE_CHUNK,
 	EXPORT_MAX_ISSUES,
+	ExportListChangedError,
 	overLimitMessage,
 	type ExportFetchers
 } from '#lib/issue-export.ts';
@@ -183,6 +184,21 @@ describe('collectExport', () => {
 		]);
 	});
 
+	it('最後の取得の途中で中止しても AbortError で終わる', async () => {
+		const s = fakeServer();
+		const controller = new AbortController();
+		const issues = s.fetchers.issues;
+		s.fetchers.issues = async (chunk) => {
+			const r = await issues(chunk);
+			if (s.issueCalls.length === 3) controller.abort();
+			return r;
+		};
+		await expect(
+			collectExport(ids(60), s.fetchers, { signal: controller.signal })
+		).rejects.toMatchObject({ name: 'AbortError' });
+		expect(s.issueCalls).toHaveLength(3);
+	});
+
 	it('中止したら次を取らない', async () => {
 		const s = fakeServer();
 		const controller = new AbortController();
@@ -199,17 +215,56 @@ describe('collectExport', () => {
 	});
 });
 
+/** list() の今の中身を offset から EXPORT_ID_PAGE 件返す偽のサーバー。呼ばれた offset を記録する */
+function idServer(list: () => string[]) {
+	const calls: number[] = [];
+	const fetchPage = async (offset: number) => {
+		calls.push(offset);
+		const now = list();
+		return {
+			ids: now.slice(offset, offset + EXPORT_ID_PAGE),
+			more: offset + EXPORT_ID_PAGE < now.length
+		};
+	};
+	return { calls, fetchPage };
+}
+
 describe('collectIds', () => {
-	it('ID は 500 件ずつ、続きがある間取る', async () => {
-		const calls: number[] = [];
+	it('ID は 500 件ずつ、境目の 1 件を重ねて取る', async () => {
 		const all = ids(1200);
-		const r = await collectIds(async (offset) => {
-			calls.push(offset);
-			const page = all.slice(offset, offset + EXPORT_ID_PAGE);
-			return { ids: page, more: offset + EXPORT_ID_PAGE < all.length };
-		});
-		expect(calls).toEqual([0, 500, 1000]);
+		const s = idServer(() => all);
+		const r = await collectIds(s.fetchPage);
+		expect(s.calls).toEqual([0, 499, 998]);
 		expect(r).toEqual(all);
+	});
+
+	it('取っている間に一覧がずれたら最初から取り直す', async () => {
+		const all = ids(1200);
+		let list = all;
+		const s = idServer(() => list);
+		const fetchPage = async (offset: number) => {
+			const page = await s.fetchPage(offset);
+			// 1 ページ目を取った直後に、先頭へ課題が 1 件増える（既定の並びで起票されたとき）
+			if (s.calls.length === 1) list = ['new', ...all];
+			return page;
+		};
+		const r = await collectIds(fetchPage);
+		expect(s.calls).toEqual([0, 499, 0, 499, 998]);
+		expect(r).toEqual(['new', ...all]);
+	});
+
+	it('ずれが続くときは止める', async () => {
+		let n = 0;
+		const s = idServer(() => [...ids(n++), ...ids(1200)]);
+		await expect(collectIds(s.fetchPage)).rejects.toThrow(ExportListChangedError);
+		await expect(collectIds(s.fetchPage)).rejects.toThrow(
+			'出力中に課題の一覧が変わりました。もう一度お試しください'
+		);
+	});
+
+	it('重複した ID は最初のものだけ残す', async () => {
+		const r = await collectIds(async () => ({ ids: ['a', 'b', 'a'], more: false }));
+		expect(r).toEqual(['a', 'b']);
 	});
 
 	it('中止したら次を取らない', async () => {

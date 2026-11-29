@@ -18,18 +18,39 @@ export const EXPORT_COMMENT_PAGE = 150;
 export const overLimitMessage = (max: number) =>
 	`${max.toLocaleString('en-US')} 件を超えています。絞り込んでから出力してください`;
 
-/** ID の一覧を、続きがある間 offset を EXPORT_ID_PAGE ずつ進めて取る */
+/** ID の一覧を取っている間に一覧が変わり続けたとき（取り直しても揃わない） */
+export class ExportListChangedError extends Error {
+	constructor() {
+		super('出力中に課題の一覧が変わりました。もう一度お試しください');
+		this.name = 'ExportListChangedError';
+	}
+}
+
+/** ID の一覧を取り直す回数の上限 */
+const ID_ATTEMPTS = 3;
+
+/**
+ * ID の一覧を、続きがある間 EXPORT_ID_PAGE 件ずつ取る。サーバーは OFFSET で送るので、取っている間に課題が増えたり
+ * 減ったりすると、ページの境目で同じ課題が 2 度出たり、課題が抜けたりする。そこで 2 ページ目からは前のページの最後の
+ * 1 件と重ねて取り、重なりが前の最後と違えば（一覧がずれていれば）最初から取り直す。ID_ATTEMPTS 回揃わなければ
+ * ExportListChangedError。同じ ID は最初のものだけ残す
+ */
 export async function collectIds(
 	fetchPage: (offset: number) => Promise<{ ids: string[]; more: boolean }>,
 	opts: { signal?: AbortSignal } = {}
 ): Promise<string[]> {
-	const ids: string[] = [];
-	for (let offset = 0; ; offset += EXPORT_ID_PAGE) {
-		opts.signal?.throwIfAborted();
-		const page = await fetchPage(offset);
-		ids.push(...page.ids);
-		if (!page.more) return ids;
+	attempts: for (let attempt = 0; attempt < ID_ATTEMPTS; attempt++) {
+		const ids: string[] = [];
+		for (;;) {
+			opts.signal?.throwIfAborted();
+			const overlap = ids.length > 0;
+			const page = await fetchPage(overlap ? ids.length - 1 : 0);
+			if (overlap && page.ids[0] !== ids.at(-1)) continue attempts;
+			ids.push(...(overlap ? page.ids.slice(1) : page.ids));
+			if (!page.more) return [...new Set(ids)];
+		}
 	}
+	throw new ExportListChangedError();
 }
 
 /**
@@ -96,5 +117,7 @@ export async function collectExport(
 		}
 		onProgress?.(Math.min(start + EXPORT_ISSUE_CHUNK, ids.length), ids.length);
 	}
+	// 最後の取得の途中で中止されたときも、出来上がったものを返さない
+	signal?.throwIfAborted();
 	return { issues, comments };
 }

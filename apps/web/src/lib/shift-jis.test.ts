@@ -21,16 +21,32 @@ describe('encodeShiftJis', () => {
 	});
 
 	it('Mac で入力されやすい字は CP932 の字に寄せる', () => {
-		expect(hex('〜')).toBe('81 60');
-		expect(hex('—')).toBe('81 5c');
-		expect(hex('‖')).toBe('81 61');
-		expect(hex('−')).toBe('81 7c');
+		expect(hex('\u301c')).toBe('81 60');
+		expect(hex('\u2014')).toBe('81 5c');
+		expect(hex('\u2016')).toBe('81 61');
+		expect(hex('\u2212')).toBe('81 7c');
 		expect(hex('¢£¬')).toBe('81 91 81 92 81 ca');
 		expect(hex('¥')).toBe('5c');
 	});
 
+	it('濁点・半濁点が分かれた字（Mac のファイル名に多い NFD）は合わせてから変換する', () => {
+		const nfd = 'ガイド.pdf パ'.normalize('NFD');
+		expect(nfd).not.toBe('ガイド.pdf パ');
+		expect(encodeShiftJis(nfd)).toEqual(encodeShiftJis('ガイド.pdf パ'));
+		expect(encodeShiftJis(nfd).replaced).toBe(0);
+	});
+
+	it('CJK 互換漢字は NFC に寄せずそのまま変換する', () => {
+		// U+FA10（塚の異体字）は NFC にすると U+585A（塚）になるが、CP932 にはそのままの字がある
+		expect(hex('\ufa10')).toBe('fa 9c');
+	});
+
+	it('ノーブレークスペースは空白にする', () => {
+		expect(hex('a\u00a0b')).toBe('61 20 62');
+	});
+
 	it('表にない字は ? にして数える（サロゲートペアは 1 字）', () => {
-		const r = encodeShiftJis('a😀𠮷b');
+		const r = encodeShiftJis('a😀𠮷\ue000b');
 		expect([...r.bytes]).toEqual([0x61, 0x3f, 0x3f, 0x3f, 0x62]);
 		expect(r.replaced).toBe(3);
 	});

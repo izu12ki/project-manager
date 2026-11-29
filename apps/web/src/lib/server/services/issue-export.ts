@@ -1,0 +1,147 @@
+// 課題一覧の CSV 出力の読み取り。ブラウザ（#lib/issue-export.ts）が ID の一覧 → 課題 100 件ずつ → コメント 500 件ずつの順に呼び、
+// CSV はブラウザで組み立てる。1 回の応答を小さくして、件数が多くても 1 回の CPU 時間が Workers の無料プランの 10ms を超えないようにする。
+// OFFSET で課題を送ると D1 が飛ばした行も読んだ行に数えるので、ID の一覧を先に返す（課題の行を読むのは ID と本体の 2 回だけ）
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import type { ExportComment, ExportIssue } from '#lib/backlog-csv-export.ts';
+import { EXPORT_COMMENT_PAGE, EXPORT_ISSUE_CHUNK, EXPORT_MAX_ISSUES } from '#lib/issue-export.ts';
+import { parseListFilters } from '#lib/issue-filters.ts';
+import { parseIssueSort } from '#lib/issue-sort.ts';
+import { todayJst } from '#lib/labels.ts';
+import { authorize } from '../authz';
+import type { AppContext } from '../context';
+import { inList } from '../db/limits';
+import { attachment, comment, issue, issueStatus, user } from '../db/schema';
+import { AppError } from '../errors';
+import { listFilterConds, selectIssueList, sortOrder, toIssueListItems } from './issues';
+import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
+
+function checkIds(ids: string[]) {
+	if (ids.length > EXPORT_ISSUE_CHUNK)
+		throw new AppError('validation', `ID は ${EXPORT_ISSUE_CHUNK} 個まで指定できます`);
+}
+
+/**
+ * 課題一覧の URL のクエリ（search）と同じ絞り込み・並び順の、課題の ID の一覧。max 件を超えたら validation
+ */
+export async function listExportIssueIds(
+	ctx: AppContext,
+	key: string,
+	search: string,
+	max = EXPORT_MAX_ISSUES
+): Promise<string[]> {
+	authorize(ctx.actor, 'issue:export');
+	const q = new URLSearchParams(search);
+	const { db } = ctx;
+	const where = listFilterConds(key, ofProject(db, key), parseListFilters(q, todayJst(), 'page'));
+	const [access, rows] = await ctx.readBatch([
+		projectAccessRead(ctx, key),
+		db
+			.select({ id: issue.id })
+			.from(issue)
+			.where(where)
+			.orderBy(...sortOrder(parseIssueSort(q)))
+			.limit(max + 1)
+	]);
+	checkProjectAccess(ctx, access);
+	if (rows.length > max)
+		throw new AppError(
+			'validation',
+			`${max.toLocaleString('en-US')} 件を超えています。絞り込んでから出力してください`
+		);
+	return rows.map((r) => r.id);
+}
+
+// 一覧の列に、CSV に要る列を足す（join した表の列と式には別名を付ける。issues.ts の listColumns と同じ理由）
+const exportColumns = {
+	description: issue.description,
+	statusName: sql<string | null>`(select ${issueStatus.name} from ${issueStatus}
+		where ${issueStatus.projectId} = ${issue.projectId} and ${issueStatus.key} = ${issue.status})`.as(
+		'status_name'
+	),
+	reporterName: sql<string | null>`(select ${user.name} from ${user}
+		where ${user.id} = ${issue.reporterId})`.as('reporter_name'),
+	attachmentCount: sql<number>`(select count(*) from ${attachment}
+		where ${attachment.issueId} = ${issue.id})`.as('attachment_count'),
+	commentCount: sql<number>`(select count(*) from ${comment}
+		where ${comment.issueId} = ${issue.id})`.as('comment_count')
+};
+
+/** ID（100 個まで）の課題。プロジェクトの削除していない課題だけ。順番は問わない */
+export async function getExportIssues(
+	ctx: AppContext,
+	key: string,
+	ids: string[]
+): Promise<ExportIssue[]> {
+	authorize(ctx.actor, 'issue:export');
+	checkIds(ids);
+	const { db } = ctx;
+	const [access, rows] = await ctx.readBatch([
+		projectAccessRead(ctx, key),
+		selectIssueList(db, exportColumns).where(
+			and(ofProject(db, key)(issue.projectId), isNull(issue.deletedAt), inList(issue.id, ids))
+		)
+	]);
+	checkProjectAccess(ctx, access);
+	return toIssueListItems(rows).map((r) => ({
+		id: r.id,
+		number: r.number,
+		title: r.title,
+		description: r.description,
+		typeId: r.typeId,
+		typeName: r.typeName,
+		categories: r.categories,
+		status: r.status,
+		statusName: r.statusName ?? r.status,
+		priority: r.priority,
+		resolution: r.resolution,
+		milestoneId: r.milestoneId,
+		milestoneName: r.milestoneName,
+		assignees: r.assignees,
+		reporterId: r.reporterId,
+		reporterName: r.reporterName ?? '',
+		parentNumber: r.parentNumber,
+		startDate: r.startDate,
+		dueDate: r.dueDate,
+		createdAt: r.createdAt,
+		updatedAt: r.updatedAt,
+		attachmentCount: r.attachmentCount,
+		commentCount: r.commentCount
+	}));
+}
+
+/** ID（100 個まで）の課題のコメントを、課題ごとに古い順で、offset から EXPORT_COMMENT_PAGE 件まで */
+export async function getExportComments(
+	ctx: AppContext,
+	key: string,
+	ids: string[],
+	offset: number
+): Promise<ExportComment[]> {
+	authorize(ctx.actor, 'issue:export');
+	checkIds(ids);
+	const { db } = ctx;
+	const [access, rows] = await ctx.readBatch([
+		projectAccessRead(ctx, key),
+		db
+			.select({
+				issueId: comment.issueId,
+				authorName: sql<string>`${user.name}`.as('author_name'),
+				body: comment.body,
+				createdAt: comment.createdAt
+			})
+			.from(comment)
+			.innerJoin(issue, eq(issue.id, comment.issueId))
+			.innerJoin(user, eq(user.id, comment.authorId))
+			.where(
+				and(
+					inList(comment.issueId, ids),
+					ofProject(db, key)(issue.projectId),
+					isNull(issue.deletedAt)
+				)
+			)
+			.orderBy(asc(comment.issueId), asc(comment.createdAt), asc(comment.id))
+			.limit(EXPORT_COMMENT_PAGE)
+			.offset(offset)
+	]);
+	checkProjectAccess(ctx, access);
+	return rows;
+}

@@ -18,6 +18,7 @@ export type Action =
 	| 'issue:changeStatus'
 	| 'issue:assign'
 	| 'issue:delete'
+	| 'issue:export'
 	| 'comment:create'
 	| 'comment:modify'
 	| 'attachment:create'
@@ -55,6 +56,9 @@ export function can(actor: Actor, action: Action, res: Resource = {}): boolean {
 		// 課題の削除とカスタム絵文字の登録はメンバー以上（ゲストは絵文字をリアクションに使うだけ）
 		case 'issue:delete':
 		case 'emoji:create':
+			return isMember;
+		// 課題一覧の CSV 出力はメンバー以上（ゲストに課題とコメントをまとめて持ち出させない）
+		case 'issue:export':
 			return isMember;
 		case 'comment:modify':
 			return res.authorId === actor.id;

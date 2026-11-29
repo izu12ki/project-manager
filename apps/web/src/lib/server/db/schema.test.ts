@@ -9,15 +9,7 @@ import {
 	seedUser
 } from '#lib/server/test-utils.ts';
 import { uuidv7 } from 'uuidv7';
-import {
-	comment,
-	issue,
-	notification,
-	project,
-	user,
-	userIntegration,
-	webhook
-} from './schema';
+import { comment, issue, notification, project, user, userIntegration, webhook } from './schema';
 
 describe('schema', () => {
 	it('マイグレーションが適用され、課題削除でコメントが連鎖削除される', async () => {

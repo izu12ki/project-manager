@@ -19,7 +19,7 @@ import { checkProjectAccess, ofProject, projectAccessRead } from './project-acce
 import { listIssueTypes, listMilestones, listCategories, listStatuses } from './issue-fields';
 import { listAssignableUsers, listProjects, requireProject, type ProjectRow } from './projects';
 
-const projectUrl = (ctx: AppContext, key: string) =>
+export const projectUrl = (ctx: AppContext, key: string) =>
 	`${ctx.baseUrl.replace(/\/$/, '')}/projects/${key}`;
 
 function summary(ctx: AppContext, p: ProjectRow) {

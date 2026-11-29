@@ -90,7 +90,7 @@ type IssueSource = {
 	updatedAt: Date;
 };
 
-function apiIssue(ctx: AppContext, projectKey: string, i: IssueSource): ApiIssue {
+export function apiIssue(ctx: AppContext, projectKey: string, i: IssueSource): ApiIssue {
 	return {
 		key: `${projectKey}-${i.number}`,
 		number: i.number,
@@ -168,8 +168,17 @@ export async function getApiIssue(
 ): Promise<ApiIssue & { description: string }> {
 	const { project: p, issue: i } = await getIssue(ctx, key, number);
 	if (i.deletedAt) throw new AppError('not_found', '課題が見つかりません');
+	return apiIssueDetail(ctx, p.key, i);
+}
+
+/** getIssue の課題を API の課題の形（description を含む）に。削除した課題も変換する（Webhook の issue_deleted） */
+export function apiIssueDetail(
+	ctx: AppContext,
+	projectKey: string,
+	i: Awaited<ReturnType<typeof getIssue>>['issue']
+): ApiIssue & { description: string } {
 	return {
-		...apiIssue(ctx, p.key, { ...i, parentNumber: i.parent?.number ?? null }),
+		...apiIssue(ctx, projectKey, { ...i, parentNumber: i.parent?.number ?? null }),
 		description: i.description
 	};
 }

@@ -9,6 +9,7 @@ import { parseIssueSort } from '#lib/issue-sort.ts';
 import { todayJst } from '#lib/labels.ts';
 import { authorize } from '../authz';
 import type { AppContext } from '../context';
+import type { DB } from '../db';
 import { inList } from '../db/limits';
 import { attachment, comment, issue, issueStatus, user } from '../db/schema';
 import { AppError } from '../errors';
@@ -66,6 +67,38 @@ const exportColumns = {
 		where ${comment.issueId} = ${issue.id})`.as('comment_count')
 };
 
+/**
+ * ID で引く文のプロジェクトの条件。`+project_id` にして、プロジェクトの索引を使わせない。
+ * 索引が使えると、SQLite はプロジェクトの全課題を読んでから ID で絞り、1 回ごとに課題の数だけ D1 の読み取りが増える
+ * （EXPLAIN QUERY PLAN で確かめた。テストが実行計画を確かめる）
+ */
+const ofProjectById = (db: DB, key: string) => ofProject(db, key)(sql`+${issue.projectId}`);
+
+/** getExportIssues の文 */
+export function exportIssuesQuery(db: DB, key: string, ids: string[]) {
+	return selectIssueList(db, exportColumns).where(
+		and(ofProjectById(db, key), isNull(issue.deletedAt), inList(issue.id, ids))
+	);
+}
+
+/** getExportComments の文 */
+export function exportCommentsQuery(db: DB, key: string, ids: string[], offset: number) {
+	return db
+		.select({
+			issueId: comment.issueId,
+			authorName: sql<string>`${user.name}`.as('author_name'),
+			body: comment.body,
+			createdAt: comment.createdAt
+		})
+		.from(comment)
+		.innerJoin(issue, eq(issue.id, comment.issueId))
+		.innerJoin(user, eq(user.id, comment.authorId))
+		.where(and(inList(comment.issueId, ids), ofProjectById(db, key), isNull(issue.deletedAt)))
+		.orderBy(asc(comment.issueId), asc(comment.createdAt), asc(comment.id))
+		.limit(EXPORT_COMMENT_PAGE)
+		.offset(offset);
+}
+
 /** ID（100 個まで）の課題。プロジェクトの削除していない課題だけ。順番は問わない */
 export async function getExportIssues(
 	ctx: AppContext,
@@ -77,9 +110,7 @@ export async function getExportIssues(
 	const { db } = ctx;
 	const [access, rows] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
-		selectIssueList(db, exportColumns).where(
-			and(ofProject(db, key)(issue.projectId), isNull(issue.deletedAt), inList(issue.id, ids))
-		)
+		exportIssuesQuery(db, key, ids)
 	]);
 	checkProjectAccess(ctx, access);
 	return toIssueListItems(rows).map((r) => ({
@@ -121,26 +152,7 @@ export async function getExportComments(
 	const { db } = ctx;
 	const [access, rows] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
-		db
-			.select({
-				issueId: comment.issueId,
-				authorName: sql<string>`${user.name}`.as('author_name'),
-				body: comment.body,
-				createdAt: comment.createdAt
-			})
-			.from(comment)
-			.innerJoin(issue, eq(issue.id, comment.issueId))
-			.innerJoin(user, eq(user.id, comment.authorId))
-			.where(
-				and(
-					inList(comment.issueId, ids),
-					ofProject(db, key)(issue.projectId),
-					isNull(issue.deletedAt)
-				)
-			)
-			.orderBy(asc(comment.issueId), asc(comment.createdAt), asc(comment.id))
-			.limit(EXPORT_COMMENT_PAGE)
-			.offset(offset)
+		exportCommentsQuery(db, key, ids, offset)
 	]);
 	checkProjectAccess(ctx, access);
 	return rows;

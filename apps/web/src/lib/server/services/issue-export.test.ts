@@ -1,3 +1,4 @@
+import type { Client, InArgs } from '@libsql/client';
 import { eq } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -26,7 +27,13 @@ import {
 	listMilestones,
 	listStatuses
 } from './issue-fields';
-import { getExportComments, getExportIssues, listExportIssueIds } from './issue-export';
+import {
+	exportCommentsQuery,
+	exportIssuesQuery,
+	getExportComments,
+	getExportIssues,
+	listExportIssueIds
+} from './issue-export';
 import { getIssueListRows } from './issue-list';
 import { createIssue, deleteIssue } from './issues';
 
@@ -262,6 +269,22 @@ describe('issue-export', () => {
 			const before = roundTrips(db);
 			await run();
 			expect(roundTrips(db) - before).toBe(1);
+		}
+	});
+
+	it('ID で引く文は主キーから読む（プロジェクトの全課題を読まない）', async () => {
+		/** 実行計画の各行（SQLite の EXPLAIN QUERY PLAN の detail） */
+		const planOf = async (q: { toSQL(): { sql: string; params: unknown[] } }) => {
+			const { sql: text, params } = q.toSQL();
+			const client = (db as unknown as { $client: Client }).$client;
+			const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
+			return r.rows.map((row) => String(row.detail));
+		};
+		const ids = [idOf['ACME-1'], idOf['ACME-2']];
+		for (const q of [exportIssuesQuery(db, 'ACME', ids), exportCommentsQuery(db, 'ACME', ids, 0)]) {
+			const plan = await planOf(q);
+			expect(plan).toContain('SEARCH issue USING INDEX sqlite_autoindex_issue_1 (id=?)');
+			expect(plan.join('\n')).not.toMatch(/SEARCH issue USING INDEX issue_\w+_idx \(project_id=\?/);
 		}
 	});
 

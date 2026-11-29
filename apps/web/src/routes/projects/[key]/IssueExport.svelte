@@ -3,14 +3,19 @@
 	import { page } from '$app/state';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import { backlogExportCsv, exportFileName, type ExportProject } from '#lib/backlog-csv-export.ts';
-	import { collectExport } from '#lib/issue-export.ts';
+	import {
+		collectExport,
+		collectIds,
+		EXPORT_MAX_ISSUES,
+		overLimitMessage
+	} from '#lib/issue-export.ts';
 	import { encodeShiftJis } from '#lib/shift-jis.ts';
 	import { exportComments, exportIssueIds, exportIssues } from './issue-export.remote';
 
 	/**
 	 * 課題一覧の CSV 出力のダイアログ。開くボタンは絞り込みのフォーム（GET）の中にあるので、ダイアログはフォームの外に置き、
 	 * ボタンから open() で開く（フォームの中に置くと、文字コードの選択で絞り込みが送られてしまう）。
-	 * 今の URL の絞り込み・並び順の課題を、ID の一覧 → 課題 100 件ずつ → コメントの順に取り、ブラウザで CSV にする
+	 * 今の URL の絞り込み・並び順の課題を、ID の一覧 → 課題 → コメントの順に少しずつ取り、ブラウザで CSV にする
 	 */
 	let { project, total }: { project: ExportProject; total: number } = $props();
 
@@ -54,6 +59,11 @@
 
 	async function run() {
 		const key = project.key;
+		// 一覧の件数で上限を超えるとわかっていれば、ID を取りに行かない（サーバーも上限を確かめる）
+		if (total > EXPORT_MAX_ISSUES) {
+			message = overLimitMessage(EXPORT_MAX_ISSUES);
+			return;
+		}
 		const own = new AbortController();
 		controller = own;
 		running = true;
@@ -61,7 +71,10 @@
 		notice = '';
 		progress = null;
 		try {
-			const ids = await exportIssueIds({ key, search: page.url.search });
+			const search = page.url.search;
+			const ids = await collectIds((offset) => exportIssueIds({ key, search, offset }), {
+				signal: own.signal
+			});
 			own.signal.throwIfAborted();
 			progress = { done: 0, total: ids.length };
 			const { issues, comments } = await collectExport(

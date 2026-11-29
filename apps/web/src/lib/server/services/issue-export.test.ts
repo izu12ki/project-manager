@@ -145,17 +145,37 @@ describe('issue-export', () => {
 					parseIssueSort(q),
 					1
 				);
-				const ids = await listExportIssueIds(as(member), 'ACME', search);
+				const { ids, more } = await listExportIssueIds(as(member), 'ACME', search);
 				expect(ids.map(numberOf), search).toEqual(issues.map((i) => i.number));
+				expect(more).toBe(false);
 			}
 		});
 
 		it('上限を超えたら止める', async () => {
 			// 文言は上限の数から作る（本番は EXPORT_MAX_ISSUES の 10,000）
-			await expect(listExportIssueIds(as(member), 'ACME', 'status=all', 3)).rejects.toThrow(
-				new AppError('validation', '3 件を超えています。絞り込んでから出力してください')
-			);
-			expect(await listExportIssueIds(as(member), 'ACME', 'status=all', 4)).toHaveLength(4);
+			const over = new AppError('validation', '3 件を超えています。絞り込んでから出力してください');
+			await expect(
+				listExportIssueIds(as(member), 'ACME', 'status=all', { max: 3 })
+			).rejects.toThrow(over);
+			// ページの途中で上限に届いたときも
+			await expect(
+				listExportIssueIds(as(member), 'ACME', 'status=all', { max: 3, pageSize: 2, offset: 2 })
+			).rejects.toThrow(over);
+			const all = await listExportIssueIds(as(member), 'ACME', 'status=all', { max: 4 });
+			expect(all).toEqual({ ids: expect.any(Array), more: false });
+			expect(all.ids).toHaveLength(4);
+		});
+
+		it('ID はページに分けて返す', async () => {
+			const all = await listExportIssueIds(as(member), 'ACME', 'status=all');
+			const first = await listExportIssueIds(as(member), 'ACME', 'status=all', { pageSize: 3 });
+			const second = await listExportIssueIds(as(member), 'ACME', 'status=all', {
+				pageSize: 3,
+				offset: 3
+			});
+			expect(first.more).toBe(true);
+			expect(second.more).toBe(false);
+			expect([...first.ids, ...second.ids]).toEqual(all.ids);
 		});
 	});
 
@@ -208,13 +228,13 @@ describe('issue-export', () => {
 			expect(rows.map((r) => r.number)).toEqual([2]);
 		});
 
-		it('101 個以上の ID は受けない', async () => {
-			const ids = Array.from({ length: 101 }, () => uuidv7());
+		it('26 個以上の ID は受けない', async () => {
+			const ids = Array.from({ length: 26 }, () => uuidv7());
 			await expect(getExportIssues(as(member), 'ACME', ids)).rejects.toThrow(
-				new AppError('validation', 'ID は 100 個まで指定できます')
+				new AppError('validation', 'ID は 25 個まで指定できます')
 			);
 			await expect(getExportComments(as(member), 'ACME', ids, 0)).rejects.toThrow(
-				new AppError('validation', 'ID は 100 個まで指定できます')
+				new AppError('validation', 'ID は 25 個まで指定できます')
 			);
 		});
 	});
@@ -289,7 +309,7 @@ describe('issue-export', () => {
 	});
 
 	it('参加していなくても管理者は出力できる', async () => {
-		const ids = await listExportIssueIds(as(admin), 'ACME', 'status=all');
+		const { ids } = await listExportIssueIds(as(admin), 'ACME', 'status=all');
 		expect(ids).toHaveLength(4);
 		expect(
 			await db.select({ n: issue.number }).from(issue).where(eq(issue.id, ids[0]))

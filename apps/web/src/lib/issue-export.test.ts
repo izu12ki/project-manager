@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { ExportComment, ExportIssue } from '#lib/backlog-csv-export.ts';
 import {
 	collectExport,
+	collectIds,
 	commentBatches,
 	EXPORT_COMMENT_PAGE,
+	EXPORT_ID_PAGE,
 	EXPORT_ISSUE_CHUNK,
 	EXPORT_MAX_ISSUES,
+	overLimitMessage,
 	type ExportFetchers
 } from '#lib/issue-export.ts';
 
@@ -74,71 +77,88 @@ function fakeServer(counts: Record<string, number> = {}, missing: string[] = [])
 
 describe('定数', () => {
 	it('設計書の値', () => {
-		expect([EXPORT_MAX_ISSUES, EXPORT_ISSUE_CHUNK, EXPORT_COMMENT_PAGE]).toEqual([
-			10_000, 100, 500
+		// 1 回の応答の CPU 時間を手元で 5ms ほどに収める量（課題 3,000 件・本文 1,000 字・コメント 200 字で計測）
+		expect([EXPORT_MAX_ISSUES, EXPORT_ID_PAGE, EXPORT_ISSUE_CHUNK, EXPORT_COMMENT_PAGE]).toEqual([
+			10_000, 500, 25, 150
 		]);
 	});
 });
 
 describe('commentBatches', () => {
-	it('コメントを 500 件以下に束ねる', () => {
+	it('コメントを max 件以下に束ねる', () => {
 		expect(
-			commentBatches([
-				{ id: 'a', commentCount: 200 },
-				{ id: 'b', commentCount: 200 },
-				{ id: 'c', commentCount: 100 },
-				{ id: 'd', commentCount: 1 }
-			])
+			commentBatches(
+				[
+					{ id: 'a', commentCount: 200 },
+					{ id: 'b', commentCount: 200 },
+					{ id: 'c', commentCount: 100 },
+					{ id: 'd', commentCount: 1 }
+				],
+				500
+			)
 		).toEqual([['a', 'b', 'c'], ['d']]);
 	});
 
-	it('コメントのない課題は入れず、500 件を超える課題は 1 件で 1 束', () => {
+	it('max の既定は 1 回に取るコメントの数', () => {
 		expect(
 			commentBatches([
-				{ id: 'z', commentCount: 0 },
-				{ id: 'b', commentCount: 300 },
-				{ id: 'c', commentCount: 300 },
-				{ id: 'd', commentCount: 600 },
-				{ id: 'e', commentCount: 100 }
+				{ id: 'a', commentCount: 100 },
+				{ id: 'b', commentCount: 50 },
+				{ id: 'c', commentCount: 1 }
 			])
+		).toEqual([['a', 'b'], ['c']]);
+	});
+
+	it('コメントのない課題は入れず、max を超える課題は 1 件で 1 束', () => {
+		expect(
+			commentBatches(
+				[
+					{ id: 'z', commentCount: 0 },
+					{ id: 'b', commentCount: 300 },
+					{ id: 'c', commentCount: 300 },
+					{ id: 'd', commentCount: 600 },
+					{ id: 'e', commentCount: 100 }
+				],
+				500
+			)
 		).toEqual([['b'], ['c'], ['d'], ['e']]);
 	});
 });
 
 describe('collectExport', () => {
-	it('課題は 100 件ずつ ID の順に取る', async () => {
+	it('課題は 25 件ずつ ID の順に取る', async () => {
 		const s = fakeServer();
-		const r = await collectExport(ids(250), s.fetchers);
-		expect(s.issueCalls.map((c) => c.length)).toEqual([100, 100, 50]);
-		expect(s.issueCalls.flat()).toEqual(ids(250));
-		expect(r.issues.map((i) => i.id)).toEqual(ids(250));
+		const r = await collectExport(ids(60), s.fetchers);
+		expect(s.issueCalls.map((c) => c.length)).toEqual([25, 25, 10]);
+		expect(s.issueCalls.flat()).toEqual(ids(60));
+		expect(r.issues.map((i) => i.id)).toEqual(ids(60));
 		expect(s.commentCalls).toEqual([]);
 	});
 
 	it('返ってこなかった課題は飛ばす', async () => {
 		const s = fakeServer({}, ['i7']);
 		const progress: [number, number][] = [];
-		const r = await collectExport(ids(250), s.fetchers, {
+		const r = await collectExport(ids(60), s.fetchers, {
 			onProgress: (done, total) => progress.push([done, total])
 		});
-		expect(r.issues).toHaveLength(249);
+		expect(r.issues).toHaveLength(59);
 		expect(r.issues.map((i) => i.id)).not.toContain('i7');
-		expect(progress.at(-1)).toEqual([250, 250]);
+		expect(progress.at(-1)).toEqual([60, 60]);
 	});
 
-	it('コメントは 500 件ずつ最後まで取る', async () => {
-		const s = fakeServer({ i1: 1200, i2: 3 });
+	it('コメントは 150 件ずつ最後まで取る', async () => {
+		const s = fakeServer({ i1: 400, i2: 3 });
 		const r = await collectExport(ids(3), s.fetchers);
 		expect(s.commentCalls).toEqual([
 			[['i1'], 0],
-			[['i1'], 500],
-			[['i1'], 1000],
+			[['i1'], 150],
+			[['i1'], 300],
 			[['i2'], 0]
 		]);
 		const c = r.comments.get('i1') ?? [];
-		expect(c).toHaveLength(1200);
+		expect(c).toHaveLength(400);
 		expect(c[0].body).toBe('i1-0');
-		expect(c.at(-1)?.body).toBe('i1-1199');
+		expect(c.at(-1)?.body).toBe('i1-399');
 		expect(r.comments.get('i2')).toHaveLength(3);
 		expect(r.comments.has('i0')).toBe(false);
 	});
@@ -153,13 +173,13 @@ describe('collectExport', () => {
 	it('進み具合は課題の束ごと', async () => {
 		const s = fakeServer();
 		const progress: [number, number][] = [];
-		await collectExport(ids(250), s.fetchers, {
+		await collectExport(ids(60), s.fetchers, {
 			onProgress: (done, total) => progress.push([done, total])
 		});
 		expect(progress).toEqual([
-			[100, 250],
-			[200, 250],
-			[250, 250]
+			[25, 60],
+			[50, 60],
+			[60, 60]
 		]);
 	});
 
@@ -173,8 +193,46 @@ describe('collectExport', () => {
 			return r;
 		};
 		await expect(
-			collectExport(ids(250), s.fetchers, { signal: controller.signal })
+			collectExport(ids(60), s.fetchers, { signal: controller.signal })
 		).rejects.toMatchObject({ name: 'AbortError' });
 		expect(s.issueCalls).toHaveLength(1);
+	});
+});
+
+describe('collectIds', () => {
+	it('ID は 500 件ずつ、続きがある間取る', async () => {
+		const calls: number[] = [];
+		const all = ids(1200);
+		const r = await collectIds(async (offset) => {
+			calls.push(offset);
+			const page = all.slice(offset, offset + EXPORT_ID_PAGE);
+			return { ids: page, more: offset + EXPORT_ID_PAGE < all.length };
+		});
+		expect(calls).toEqual([0, 500, 1000]);
+		expect(r).toEqual(all);
+	});
+
+	it('中止したら次を取らない', async () => {
+		const controller = new AbortController();
+		const calls: number[] = [];
+		await expect(
+			collectIds(
+				async (offset) => {
+					calls.push(offset);
+					controller.abort();
+					return { ids: ids(EXPORT_ID_PAGE), more: true };
+				},
+				{ signal: controller.signal }
+			)
+		).rejects.toMatchObject({ name: 'AbortError' });
+		expect(calls).toEqual([0]);
+	});
+});
+
+describe('overLimitMessage', () => {
+	it('上限の数を桁区切りで入れる', () => {
+		expect(overLimitMessage(EXPORT_MAX_ISSUES)).toBe(
+			'10,000 件を超えています。絞り込んでから出力してください'
+		);
 	});
 });

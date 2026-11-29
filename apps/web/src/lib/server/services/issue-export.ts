@@ -1,9 +1,16 @@
-// 課題一覧の CSV 出力の読み取り。ブラウザ（#lib/issue-export.ts）が ID の一覧 → 課題 100 件ずつ → コメント 500 件ずつの順に呼び、
+// 課題一覧の CSV 出力の読み取り。ブラウザ（#lib/issue-export.ts）が ID の一覧 → 課題 → コメントの順に少しずつ呼び、
 // CSV はブラウザで組み立てる。1 回の応答を小さくして、件数が多くても 1 回の CPU 時間が Workers の無料プランの 10ms を超えないようにする。
-// OFFSET で課題を送ると D1 が飛ばした行も読んだ行に数えるので、ID の一覧を先に返す（課題の行を読むのは ID と本体の 2 回だけ）
+// 課題の本体は OFFSET で送らず ID で引く（OFFSET は飛ばした行も D1 の読んだ行に数える）。OFFSET で送るのは ID の一覧だけで、
+// 1 ページが大きいので読み直しは少ない（課題 3,000 件で約 6,000 行）
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { ExportComment, ExportIssue } from '#lib/backlog-csv-export.ts';
-import { EXPORT_COMMENT_PAGE, EXPORT_ISSUE_CHUNK, EXPORT_MAX_ISSUES } from '#lib/issue-export.ts';
+import {
+	EXPORT_COMMENT_PAGE,
+	EXPORT_ID_PAGE,
+	EXPORT_ISSUE_CHUNK,
+	EXPORT_MAX_ISSUES,
+	overLimitMessage
+} from '#lib/issue-export.ts';
 import { parseListFilters } from '#lib/issue-filters.ts';
 import { parseIssueSort } from '#lib/issue-sort.ts';
 import { todayJst } from '#lib/labels.ts';
@@ -22,18 +29,25 @@ function checkIds(ids: string[]) {
 }
 
 /**
- * 課題一覧の URL のクエリ（search）と同じ絞り込み・並び順の、課題の ID の一覧。max 件を超えたら validation
+ * 課題一覧の URL のクエリ（search）と同じ絞り込み・並び順の、課題の ID の一覧の offset から pageSize 件。
+ * more は続きがあるか。max 件を超えるときは validation（ページの途中で届いたときも）
  */
 export async function listExportIssueIds(
 	ctx: AppContext,
 	key: string,
 	search: string,
-	max = EXPORT_MAX_ISSUES
-): Promise<string[]> {
+	{
+		offset = 0,
+		max = EXPORT_MAX_ISSUES,
+		pageSize = EXPORT_ID_PAGE
+	}: { offset?: number; max?: number; pageSize?: number } = {}
+): Promise<{ ids: string[]; more: boolean }> {
 	authorize(ctx.actor, 'issue:export');
 	const q = new URLSearchParams(search);
 	const { db } = ctx;
 	const where = listFilterConds(key, ofProject(db, key), parseListFilters(q, todayJst(), 'page'));
+	const limit = Math.max(0, Math.min(pageSize, max - offset));
+	// 続きがあるかを見るために 1 件多く読む
 	const [access, rows] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		db
@@ -41,15 +55,13 @@ export async function listExportIssueIds(
 			.from(issue)
 			.where(where)
 			.orderBy(...sortOrder(parseIssueSort(q)))
-			.limit(max + 1)
+			.limit(limit + 1)
+			.offset(offset)
 	]);
 	checkProjectAccess(ctx, access);
-	if (rows.length > max)
-		throw new AppError(
-			'validation',
-			`${max.toLocaleString('en-US')} 件を超えています。絞り込んでから出力してください`
-		);
-	return rows.map((r) => r.id);
+	const more = rows.length > limit;
+	if (more && offset + limit >= max) throw new AppError('validation', overLimitMessage(max));
+	return { ids: rows.slice(0, limit).map((r) => r.id), more };
 }
 
 // 一覧の列に、CSV に要る列を足す（join した表の列と式には別名を付ける。issues.ts の listColumns と同じ理由）
@@ -99,7 +111,7 @@ export function exportCommentsQuery(db: DB, key: string, ids: string[], offset: 
 		.offset(offset);
 }
 
-/** ID（100 個まで）の課題。プロジェクトの削除していない課題だけ。順番は問わない */
+/** ID（EXPORT_ISSUE_CHUNK 個まで）の課題。プロジェクトの削除していない課題だけ。順番は問わない */
 export async function getExportIssues(
 	ctx: AppContext,
 	key: string,
@@ -140,7 +152,7 @@ export async function getExportIssues(
 	}));
 }
 
-/** ID（100 個まで）の課題のコメントを、課題ごとに古い順で、offset から EXPORT_COMMENT_PAGE 件まで */
+/** ID（EXPORT_ISSUE_CHUNK 個まで）の課題のコメントを、課題ごとに古い順で、offset から EXPORT_COMMENT_PAGE 件まで */
 export async function getExportComments(
 	ctx: AppContext,
 	key: string,

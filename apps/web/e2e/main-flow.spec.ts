@@ -1155,8 +1155,33 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(details.getByLabel('期限日', { exact: true }).locator('option:checked')).toHaveText(
 		'期間を指定'
 	);
-	await details.getByLabel('期限日の開始').fill('2026-01-01');
+	// キーボードで打つ間は、桁ごとに（日付として成り立つたびに）読み込み直さない。欄を離れるか Enter で絞り込む。
+	// 日付欄の年・月・日の並びは OS の言語で変わるので、実際に打つ代わりに、ブラウザが 1 桁ごとに出す
+	// keydown と change（年を 2・0・2・6 と打つ間の値）をそのまま起こす
+	const typeDigits = async (label: string, values: string[]) => {
+		const input = details.getByLabel(label);
+		await input.focus();
+		for (const value of values) {
+			await input.dispatchEvent('keydown', { key: value.slice(3, 4) });
+			await input.evaluate((el: HTMLInputElement, v) => {
+				el.value = v;
+				el.dispatchEvent(new Event('input', { bubbles: true }));
+				el.dispatchEvent(new Event('change', { bubbles: true }));
+			}, value);
+		}
+	};
+	await typeDigits('期限日の開始', ['0002-01-01', '0020-01-01', '0202-01-01', '2026-01-01']);
+	await page.waitForTimeout(800);
+	expect(new URL(page.url()).searchParams.has('dueFrom')).toBe(false);
+	// 欄を離れると絞り込む
+	await details.getByLabel('期限日の開始').blur();
 	await expect(page).toHaveURL(/[?&]dueFrom=2026-01-01(&|$)/);
+	// Enter でも絞り込む
+	await typeDigits('期限日の終了', ['0002-12-31', '0020-12-31', '0202-12-31', '2026-12-31']);
+	await page.waitForTimeout(800);
+	expect(new URL(page.url()).searchParams.get('dueTo')).toBe('');
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/[?&]dueTo=2026-12-31(&|$)/);
 	await expect(details.getByLabel('期限日の終了')).toBeVisible();
 	// スマホの幅でも、絞り込み（日付欄まで出した状態）で横スクロールが出ない
 	await page.setViewportSize({ width: 375, height: 720 });

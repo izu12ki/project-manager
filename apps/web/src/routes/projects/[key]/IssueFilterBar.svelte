@@ -120,6 +120,33 @@
 	$effect.pre(() => {
 		if (detailCount > 0) detailsOpen = true;
 	});
+
+	// 日付欄をキーボードで打つ間は絞り込み直さない（ブラウザは年・月・日を 1 桁打つたびに、日付として成り立てば
+	// change を出す）。欄を離れたときか Enter で絞り込む。カレンダーから選んだときは、ほかの欄と同じくすぐ絞り込む
+	let typingDate = false;
+	let dateChanged = false;
+	function onDateKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter') {
+			e.preventDefault();
+			typingDate = dateChanged = false;
+			form.requestSubmit();
+		} else if (e.key !== 'Tab') {
+			typingDate = true;
+		}
+	}
+	function onDateChange(e: Event) {
+		if (!typingDate) return;
+		// フォームの change（絞り込み直し）まで届かせない
+		e.stopPropagation();
+		dateChanged = true;
+	}
+	function onDateBlur() {
+		typingDate = false;
+		if (dateChanged) {
+			dateChanged = false;
+			form.requestSubmit();
+		}
+	}
 </script>
 
 <form method="GET" class="grid gap-3" bind:this={form} onchange={() => form.requestSubmit()}>
@@ -274,6 +301,9 @@
 							name="dueFrom"
 							aria-label="期限日の開始"
 							value={filters.due.from ?? ''}
+							onkeydown={onDateKeydown}
+							onchange={onDateChange}
+							onblur={onDateBlur}
 						/>
 						<span aria-hidden="true">〜</span>
 						<input
@@ -282,6 +312,9 @@
 							name="dueTo"
 							aria-label="期限日の終了"
 							value={filters.due.to ?? ''}
+							onkeydown={onDateKeydown}
+							onchange={onDateChange}
+							onblur={onDateBlur}
 						/>
 					{/if}
 				</div>

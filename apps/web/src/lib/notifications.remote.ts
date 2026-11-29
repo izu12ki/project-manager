@@ -7,8 +7,21 @@ import {
 	markAllRead,
 	markRead
 } from '#lib/server/services/notifications.ts';
+import { countUnreadWatches } from '#lib/server/services/watches.ts';
 
-export const getUnreadCount = query(() => runQuery(() => countUnread(remoteContext())));
+/**
+ * サイドバーの未読数（通知とウォッチ中）。同時に呼んで、同じ読み取りの batch（DB への 1 往復）に入れる
+ */
+export const getUnreadCount = query(() =>
+	runQuery(async () => {
+		const ctx = remoteContext();
+		const [notifications, watching] = await Promise.all([
+			countUnread(ctx),
+			countUnreadWatches(ctx)
+		]);
+		return { notifications, watching };
+	})
+);
 
 export const getNotifications = query(() => runQuery(() => listNotifications(remoteContext())));
 

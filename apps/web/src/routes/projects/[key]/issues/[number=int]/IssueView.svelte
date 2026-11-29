@@ -21,6 +21,7 @@
 		CircleDot,
 		Copy,
 		CornerLeftUp,
+		Eye,
 		Flag,
 		ListTree,
 		Milestone,
@@ -68,6 +69,7 @@
 		removeAttachment,
 		removeComment,
 		saveIssue,
+		setWatching,
 		updateComment
 	} from './issue.remote';
 	import { browser } from '$app/env';
@@ -237,6 +239,25 @@
 		dueDate: issue.dueDate ?? ''
 	});
 	const perms = $derived(detail.perms);
+	// ウォッチの付け外しの結果。課題の詳細は取り直さない（本文の HTML をサーバーで作り直さないため）。
+	// 同じページで別の課題に切り替えたら使わないよう、課題キーと組にして持つ
+	let watchOverride = $state<{ issueKey: string; watching: boolean }>();
+	const watching = $derived(
+		watchOverride?.issueKey === issueKey ? watchOverride.watching : detail.watching
+	);
+	let watchBusy = $state(false);
+	async function toggleWatch() {
+		const target = issueKey;
+		watchBusy = true;
+		try {
+			const res = await setWatching({ ...ref, watching: !watching });
+			watchOverride = { issueKey: target, watching: res.watching };
+		} catch {
+			failed();
+		} finally {
+			watchBusy = false;
+		}
+	}
 	const canSave = $derived(perms.edit || perms.changeStatus || perms.assign);
 	let editing = $state(false);
 	/** 差分を開いている履歴（差分の計算は開いたときだけ行う） */
@@ -563,6 +584,20 @@
 			</div>
 			<div class="flex items-start gap-2">
 				<h1 class="page-title" style="font-size: 1.375rem; text-wrap: pretty">{issue.title}</h1>
+				{#if !issue.deletedAt}
+					<button
+						type="button"
+						class="btn btn-outline btn-sm mt-0.5 shrink-0"
+						aria-pressed={watching}
+						title={watching
+							? 'ウォッチをやめます'
+							: 'ウォッチすると、更新されたときに「ウォッチ中」に未読の印が付きます'}
+						disabled={!perms.watch || watchBusy}
+						onclick={toggleWatch}
+					>
+						<Eye />{watching ? 'ウォッチ中' : 'ウォッチする'}
+					</button>
+				{/if}
 				<button
 					type="button"
 					class="btn btn-outline btn-sm mt-0.5 shrink-0"

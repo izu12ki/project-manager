@@ -503,6 +503,13 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 		'v1.0（11/30 リリース）'
 	);
 
+	// 6a. メンバーが課題をウォッチする（この後の 6b・6c の自分の更新では未読にならない）
+	await page.getByRole('button', { name: 'ウォッチする' }).click();
+	await expect(page.getByRole('button', { name: 'ウォッチ中' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+
 	// 6b. メンバーが @ 補完でゲストをメンションしてコメント
 	const mentionBox = page.getByRole('textbox', { name: 'コメントを追加' });
 	const commentSource = page.locator('#new-comment');
@@ -729,6 +736,9 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page.locator('.days [data-date]').first()).toHaveAttribute('data-date', jstDay(1));
 	// ログアウトの後に「戻る」を押しても、ログイン中の画面をブラウザのキャッシュから出さず、ログイン画面にする
 	await page.goto('/projects/ACME');
+	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない（サイドバーはサーバーで描いた件数）
+	await expect(page.getByRole('link', { name: /ウォッチ中/ })).toBeVisible();
+	await expect(page.getByTestId('watch-unread-badge')).toBeHidden();
 	await logout(page);
 	await page.goBack();
 	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME$/);
@@ -1164,6 +1174,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(viewerPage.getByRole('textbox', { name: 'コメントを追加' })).toHaveCount(0);
 	await expect(viewerPage.getByRole('link', { name: '子課題を追加' })).toHaveCount(0);
 	await expect(viewerPage.getByLabel('ステータス')).toBeDisabled();
+	await expect(viewerPage.getByRole('button', { name: 'ウォッチする' })).toBeDisabled();
 	// URL を直接開いても起票画面は出ない
 	expect((await viewerPage.goto('/projects/ACME/issues/new'))?.status()).toBe(404);
 	// アカウント設定も変えられない（共用のパスワードを変えて他の人を締め出させない）
@@ -1539,6 +1550,35 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(keyList).toHaveCount(0);
 	await logout(page);
 	await login(page, 'member@example.com');
+
+	// 6a でウォッチした課題が、ゲスト・管理者の更新で未読になっている
+	const watchBadge = page.getByTestId('watch-unread-badge');
+	await expect(watchBadge).toHaveText('1');
+	await page.getByRole('link', { name: /ウォッチ中/ }).click();
+	await expect(page).toHaveURL(/\/watching$/);
+	await expect(
+		page.getByRole('navigation', { name: 'パンくずリスト' }).locator('[aria-current="page"]')
+	).toHaveText('ウォッチ中');
+	const watchRow = page.getByRole('row', { name: /ACME-1\b/ });
+	await expect(watchRow.getByRole('img', { name: '未読' })).toBeVisible();
+	await page.getByLabel('表示', { exact: true }).selectOption({ label: '未読' });
+	await expect(page).toHaveURL(/filter=unread/);
+	await expect(watchRow).toBeVisible();
+	// 自分だけのメモ
+	await watchRow.getByRole('button', { name: 'ACME-1 のメモを編集' }).click();
+	await watchRow.getByRole('textbox', { name: 'ACME-1 のメモ' }).fill('来週確認');
+	await watchRow.getByRole('button', { name: '保存' }).click();
+	await expect(watchRow).toContainText('来週確認');
+	// 課題を開くと既読になり、バッジが消える
+	await watchRow.getByRole('link', { name: 'ログインできない' }).click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/1$/);
+	await expect(watchBadge).toBeHidden();
+	await page.goto('/watching');
+	await expect(watchRow.getByRole('img', { name: '未読' })).toHaveCount(0);
+	await expect(watchRow).toContainText('来週確認');
+	await watchRow.getByRole('button', { name: 'ACME-1 のウォッチをやめる' }).click();
+	await expect(page.getByText('ウォッチしている課題はありません')).toBeVisible();
+
 	await page.goto('/account');
 	await expect(page.getByRole('heading', { name: 'パスワード変更' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'API キー' })).toBeVisible();

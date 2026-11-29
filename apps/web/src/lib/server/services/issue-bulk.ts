@@ -25,6 +25,7 @@ import {
 	preparePatch
 } from './issue-input';
 import { assertWritable, forgetProject, requireProject } from './projects';
+import { clearOwnWatchUnread } from './watch-unread';
 
 export const BULK_MAX = 100;
 
@@ -236,6 +237,13 @@ export async function bulkUpdateIssues(
 			if (link) stmts.push(link);
 		}
 	}
+	// 自分の更新では、自分のウォッチを未読にしない（トリガーが立てた分を外す）
+	stmts.push(
+		clearOwnWatchUnread(
+			ctx,
+			changed.map((t) => t.cur.id)
+		)
+	);
 	const [first, ...rest] = stmts;
 	await ctx.db.batch([first, ...rest]);
 	await notifyBulk(ctx, {

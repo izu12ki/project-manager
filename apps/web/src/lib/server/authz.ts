@@ -25,7 +25,8 @@ export type Action =
 	| 'emoji:create'
 	| 'emoji:delete'
 	| 'account:modify'
-	| 'notification:read';
+	| 'notification:read'
+	| 'issue:watch';
 
 export interface Resource {
 	reporterId?: string;
@@ -63,10 +64,12 @@ export function can(actor: Actor, action: Action, res: Resource = {}): boolean {
 			return res.creatorId === actor.id;
 		// account:modify は表示名・パスワード・Slack 通知などの自分の設定。
 		// notification:read は通知の既読化（閲覧者の共用アカウントでは既読にせず、次に見る人にも未読のまま残す）。
-		// api:use は自分の API キーを作って使うこと。キーは持ち主の権限の範囲で動く
+		// api:use は自分の API キーを作って使うこと。キーは持ち主の権限の範囲で動く。
+		// issue:watch は自分のウォッチとメモ（閲覧者の共用アカウントでは、メモが次に見る人に見えるので付けられない）
 		case 'account:modify':
 		case 'notification:read':
 		case 'api:use':
+		case 'issue:watch':
 			return true;
 	}
 }

@@ -4,7 +4,7 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { cachedRead } from '../db/cached-read';
-import { issue, user } from '../db/schema';
+import { issue, user, watch } from '../db/schema';
 import { AppError } from '../errors';
 import { categoriesQuery, issueTypesQuery, milestonesQuery, statusesQuery } from './issue-fields';
 import type { AssigneeRef } from './issues';
@@ -94,6 +94,30 @@ function peopleQuery(db: DB, of: ProjectCond, number: number | Placeholder) {
 		);
 }
 
+/** 自分がこの課題をウォッチしているか（行があれば 1 行） */
+function watchingQuery(
+	db: DB,
+	of: ProjectCond,
+	number: number | Placeholder,
+	actorId: string | Placeholder
+) {
+	return db
+		.select({ unread: watch.unread })
+		.from(watch)
+		.where(
+			and(
+				eq(watch.userId, actorId),
+				inList(
+					watch.issueId,
+					db
+						.select({ id: self.id })
+						.from(self)
+						.where(and(of(self.projectId), eq(self.number, number)))
+				)
+			)
+		);
+}
+
 // 組み立てを使い回す（db/cached-read.ts）
 const byKeyAndNumber = <Q>(query: (db: DB, of: ProjectCond, number: Placeholder) => Q) => {
 	const read = cachedRead(['key', 'number'], (db, p) => query(db, ofProject(db, p.key), p.number));
@@ -103,6 +127,9 @@ const byKeyAndNumber = <Q>(query: (db: DB, of: ProjectCond, number: Placeholder)
 export const issueRowRead = byKeyAndNumber(issueRowQuery);
 const childrenOf = byKeyAndNumber(childrenQuery);
 const peopleOf = byKeyAndNumber(peopleQuery);
+const watchingRead = cachedRead(['key', 'number', 'actorId'], (db, p) =>
+	watchingQuery(db, ofProject(db, p.key), p.number, p.actorId)
+);
 const assignableOf = cachedByKey(assignableUsersQuery);
 const statusesOf = cachedByKey(statusesQuery);
 const issueTypesOf = cachedByKey(issueTypesQuery);
@@ -126,7 +153,8 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		issueTypes,
 		categories,
 		milestones,
-		people
+		people,
+		watching
 	] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		issueRowRead(db, key, number),
@@ -136,7 +164,8 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		issueTypesOf(db, key),
 		categoriesOf(db, key),
 		milestonesOf(db, key),
-		peopleOf(db, key, number)
+		peopleOf(db, key, number),
+		watchingRead(db, { key, number, actorId: ctx.actor.id })
 	]);
 
 	const project = checkProjectAccess(ctx, access);
@@ -175,6 +204,8 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		statuses,
 		issueTypes,
 		categories,
-		milestones
+		milestones,
+		/** 自分がこの課題をウォッチしているか */
+		watching: watching.length > 0
 	};
 }

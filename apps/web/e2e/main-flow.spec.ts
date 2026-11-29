@@ -1080,28 +1080,90 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('キーワード').fill('acme-1');
 	await page.getByLabel('キーワード').press('Enter');
 	await expect(issueRow).toBeVisible();
+	// 絞り込みの複数選択（MultiSelect）を開いて選ぶ。選ぶたびに絞り込み直す
+	const filterMenu = (label: string) =>
+		page.locator(`summary[aria-labelledby^="filter-${label}-"]`);
 	// 2 つ目に付けたカテゴリーで絞り込んでも出る
-	await page.getByLabel('カテゴリー').selectOption({ label: 'バックエンド' });
+	await filterMenu('category').click();
+	await page.getByRole('checkbox', { name: 'バックエンド' }).check();
 	await expect(page).toHaveURL(/category=/);
 	await expect(issueRow).toBeVisible();
-	await page.getByLabel('マイルストーン').selectOption({ label: '未設定' });
+	await filterMenu('milestone').click();
+	await page.getByRole('checkbox', { name: '未設定' }).check();
 	await expect(page).toHaveURL(/milestone=none/);
 	await expect(page.getByText('条件に一致する課題はありません')).toBeVisible();
+	// 同じ項目の中はどれか: マイルストーンに v1.0 も足すと、また出る
+	await page.getByRole('checkbox', { name: /^v1\.0/ }).check();
+	await expect(page).toHaveURL(/milestone=none&milestone=/);
+	await expect(issueRow).toBeVisible();
 
-	// 一覧を開いたときは「完了以外」で絞る。「すべて」を選ぶと URL に残る
+	// 一覧を開いたときは「完了以外」で絞る。「すべて」を選ぶと URL に残り、「完了以外」は外れる
 	await page.goto('/projects/ACME');
-	await expect(page.getByRole('radio', { name: '完了以外' })).toBeChecked();
+	const statusChip = (name: string) => page.getByRole('checkbox', { name, exact: true });
+	await expect(statusChip('完了以外')).toBeChecked();
 	await page.locator('label.status-chip', { hasText: 'すべて' }).click();
 	await expect(page).toHaveURL(/[?&]status=all(&|$)/);
-	await expect(page.getByRole('radio', { name: 'すべて' })).toBeChecked();
+	await expect(statusChip('すべて')).toBeChecked();
+	await expect(statusChip('完了以外')).not.toBeChecked();
+	// 個々のステータスは複数選べ、「すべて」は外れる
+	await page.locator('label.status-chip', { hasText: '未着手' }).click();
+	await expect(page).toHaveURL(/[?&]status=todo(&|$)/);
+	await page.locator('label.status-chip', { hasText: '進行中' }).click();
+	await expect(page).toHaveURL(/[?&]status=todo&status=in_progress(&|$)/);
+	await expect(statusChip('すべて')).not.toBeChecked();
+	await expect(statusChip('完了以外')).not.toBeChecked();
+	await page.locator('label.status-chip', { hasText: 'すべて' }).click();
+	await expect(page).toHaveURL(/[?&]status=all(&|$)/);
 	// 担当者の横の「自分」で、自分が担当の課題に絞る。もう一度押すと外す
 	const meButton = page.getByRole('button', { name: '自分が担当の課題だけ表示' });
 	await meButton.click();
 	await expect(page).toHaveURL(/[?&]assignee=[0-9a-f-]{36}(&|$)/);
 	await expect(meButton).toHaveAttribute('aria-pressed', 'true');
 	await meButton.click();
-	await expect(page).toHaveURL(/[?&]assignee=(&|$)/);
+	await expect(page).toHaveURL((url) => !url.searchParams.has('assignee'));
 	await expect(meButton).toHaveAttribute('aria-pressed', 'false');
+	// 担当者は複数選べる（顧客 太郎は 9 で無効化したので候補にいない。ACME-1 の担当は顧客 太郎だけ）
+	await filterMenu('assignee').click();
+	await page.getByRole('checkbox', { name: '開発 花子' }).check();
+	await page.getByRole('checkbox', { name: '未割当' }).check();
+	await expect(page).toHaveURL((url) => url.searchParams.getAll('assignee').length === 2);
+	await expect(issueRow).toBeHidden();
+	// 「自分」は選択に足す
+	await meButton.click();
+	await expect(page).toHaveURL((url) => url.searchParams.getAll('assignee').length === 3);
+	await expect(meButton).toHaveAttribute('aria-pressed', 'true');
+
+	// 登録者と期限日は「詳細な条件」にしまってあり、絞っている間は開いて出る
+	await page.goto('/projects/ACME');
+	const details = page.locator('details.filter-details');
+	await expect(details).not.toHaveAttribute('open');
+	await details.locator(':scope > summary').click();
+	await details.getByRole('button', { name: '自分が登録した課題だけ表示' }).click();
+	await expect(page).toHaveURL(/[?&]reporter=[0-9a-f-]{36}(&|$)/);
+	await page.reload();
+	await expect(details).toHaveAttribute('open');
+	await expect(details.locator(':scope > summary')).toHaveText('詳細な条件（1）');
+	await details.getByRole('button', { name: '自分が登録した課題だけ表示' }).click();
+	await expect(page).toHaveURL((url) => !url.searchParams.has('reporter'));
+	// 絞り込みを外しても、開いている間は閉じない
+	await expect(details).toHaveAttribute('open');
+	await details.getByLabel('期限日').selectOption({ label: '期限切れ' });
+	await expect(page).toHaveURL(/[?&]due=overdue(&|$)/);
+	// 「期間を指定」は日付が空でもそのまま。日付欄が出る
+	await details.getByLabel('期限日').selectOption({ label: '期間を指定' });
+	await expect(page).toHaveURL(/[?&]due=range(&|$)/);
+	await expect(details.getByLabel('期限日').locator('option:checked')).toHaveText('期間を指定');
+	await details.getByLabel('期限日の開始').fill('2026-01-01');
+	await expect(page).toHaveURL(/[?&]dueFrom=2026-01-01(&|$)/);
+	await expect(details.getByLabel('期限日の終了')).toBeVisible();
+	// スマホの幅でも、絞り込み（日付欄まで出した状態）で横スクロールが出ない
+	await page.setViewportSize({ width: 375, height: 720 });
+	expect(
+		await page.evaluate(
+			() => document.documentElement.scrollWidth <= document.documentElement.clientWidth
+		)
+	).toBe(true);
+	await page.setViewportSize({ width: 1280, height: 720 });
 
 	// 列見出しで並べ替える。開始日が空の課題は末尾。並べ替えと絞り込みは、どちらを変えても他方が残る
 	await page.goto('/projects/ACME');
@@ -1292,9 +1354,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await viewerAgain.close();
 	// 閲覧者も担当者の候補（絞り込みの選択肢）に出る
 	await page.goto('/projects/ACME');
-	await expect(page.getByLabel('担当者').locator('option', { hasText: '閲覧 花子' })).toHaveCount(
-		1
-	);
+	await page.locator('summary[aria-labelledby^="filter-assignee-"]').click();
+	await expect(page.getByRole('checkbox', { name: '閲覧 花子' })).toHaveCount(1);
 
 	// 13. 見たまま編集で開いて中身を変えずに保存しても、本文の Markdown は 1 文字も変わらない
 	// 書き出すと形が変わる書き方（番号の振り直し・Setext 見出し・参照リンク）を含める

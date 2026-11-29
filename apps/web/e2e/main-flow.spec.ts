@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
 	expect,
 	test,
@@ -245,6 +247,28 @@ async function expectIssueQueriesInParallel(page: Page, open: () => Promise<void
 	expect(events.slice(0, firstResponse).sort()).toEqual(ISSUE_QUERIES.map((q) => `request ${q}`));
 }
 
+/** Webhook の受け口。受けたものを積んで 200 を返す（wrangler dev の Worker から 127.0.0.1 へ届く） */
+type HookDelivery = {
+	headers: Record<string, string | string[] | undefined>;
+	body: { event: string; issue?: { key: string } };
+};
+const hookDeliveries: HookDelivery[] = [];
+let hookServer: Server;
+let hookUrl = '';
+test.beforeAll(async () => {
+	hookServer = createServer((req, res) => {
+		let raw = '';
+		req.on('data', (c) => (raw += c));
+		req.on('end', () => {
+			hookDeliveries.push({ headers: req.headers, body: JSON.parse(raw) });
+			res.writeHead(200).end('ok');
+		});
+	});
+	await new Promise<void>((r) => hookServer.listen(0, '127.0.0.1', r));
+	hookUrl = `http://127.0.0.1:${(hookServer.address() as AddressInfo).port}/hook`;
+});
+test.afterAll(() => new Promise<void>((r) => hookServer.close(() => r())));
+
 test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 → コメント', async ({
 	page,
 	browser,
@@ -328,6 +352,30 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('リリース日').fill('2026-11-30');
 	await addIn('マイルストーン名').click();
 	await expect(page.getByRole('listitem').filter({ hasText: 'v1.0' })).toBeVisible();
+
+	// 4c. Webhook を作り、テスト送信が受け口に署名付きで届く
+	await page.getByLabel('名前', { exact: true }).fill('受け口');
+	await page.getByLabel('URL', { exact: true }).fill(hookUrl);
+	await page.locator('form[action="?/addWebhook"]').getByRole('button', { name: '追加' }).click();
+	const hookRow = page.getByRole('list', { name: 'Webhook の一覧' }).getByRole('listitem');
+	await expect(hookRow).toHaveCount(1);
+	await expect(hookRow).toContainText('送る出来事: すべて');
+	// 追加した後も、次に追加するときの「送る出来事」は既定（すべて）に戻る
+	const addHookForm = page.locator('form[action="?/addWebhook"]');
+	for (const label of ['起票', '更新', 'コメント', '削除'])
+		await expect(addHookForm.getByRole('checkbox', { name: label })).toBeChecked();
+	// https でない URL はサーバーで断り、理由を出す（ブラウザの type="url" は通る）
+	await page.getByLabel('名前', { exact: true }).fill('平文');
+	await page.getByLabel('URL', { exact: true }).fill('http://hooks.example.com/x');
+	await addHookForm.getByRole('button', { name: '追加' }).click();
+	await expect(page.getByRole('alert')).toContainText(
+		'URL は https:// で始めてください（http:// は localhost だけ）'
+	);
+	await expect(hookRow).toHaveCount(1);
+	await hookRow.getByRole('button', { name: 'テスト送信' }).click();
+	await expect(hookRow.getByRole('status')).toHaveText('テスト送信: 成功（HTTP 200）');
+	expect(hookDeliveries.map((d) => d.headers['x-pm-event'])).toEqual(['ping']);
+	expect(hookDeliveries[0].headers['x-pm-signature-256']).toMatch(/^sha256=[0-9a-f]{64}$/);
 	await logout(page);
 	// スクリプトなしで送られた（ブラウザで作る鍵が無い）ログインは、生のパスワードが正しくても受け付けない
 	const noKey = await page.request.post('/login', {
@@ -533,6 +581,12 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	);
 	await page.getByRole('button', { name: 'コメントする' }).click();
 	await expect(page.locator('.markdown .mention', { hasText: '@顧客 太郎' })).toBeVisible();
+	// コメントは Webhook で届く（送るのはレスポンスの後）
+	await expect
+		.poll(() =>
+			hookDeliveries.filter((d) => d.body.event === 'issue_commented').map((d) => d.body.issue?.key)
+		)
+		.toEqual(['ACME-1']);
 	// 空で送ったときは投稿されていない（増えたのはこの 1 件だけ）
 	await expect(postedComments).toHaveCount(commentCount + 1);
 	// 投稿すると編集領域は空に戻る

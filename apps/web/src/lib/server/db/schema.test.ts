@@ -9,7 +9,7 @@ import {
 	seedUser
 } from '#lib/server/test-utils.ts';
 import { uuidv7 } from 'uuidv7';
-import { comment, issue, notification, project, user, userIntegration } from './schema';
+import { comment, issue, notification, project, user, userIntegration, webhook } from './schema';
 
 describe('schema', () => {
 	it('マイグレーションが適用され、課題削除でコメントが連鎖削除される', async () => {
@@ -76,5 +76,29 @@ describe('user_integration', () => {
 		).rejects.toThrow();
 		await db.delete(user).where(eq(user.id, member.id));
 		expect(await db.select().from(userIntegration)).toHaveLength(0);
+	});
+});
+
+describe('webhook', () => {
+	it('プロジェクトを消すと webhook も消える', async () => {
+		const db = await createTestDb();
+		await db.insert(user).values({ id: 'u1', name: 'A', email: 'a@example.com', role: 'admin' });
+		await db.insert(project).values({ id: 'p1', key: 'ACME', name: 'Acme' });
+		await db.insert(webhook).values({
+			id: 'w1',
+			projectId: 'p1',
+			name: '受け口',
+			url: 'https://hooks.example.com/a',
+			secret: 's',
+			events: ['created', 'updated'],
+			createdBy: 'u1'
+		});
+		const [w] = await db.select().from(webhook);
+		expect(w.events).toEqual(['created', 'updated']);
+		expect(w.lastError).toBeNull();
+
+		await db.delete(project).where(eq(project.id, 'p1'));
+
+		expect(await db.select().from(webhook)).toHaveLength(0);
 	});
 });

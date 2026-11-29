@@ -47,6 +47,7 @@ import {
 } from '../db/schema';
 import { AppError } from '../errors';
 import { notify } from '../notifications';
+import { dispatchWebhooks } from '../webhooks/dispatch';
 import { emptyToNull, parse } from '../validation';
 import { linkAttachmentsQuery } from './attachment-links';
 import {
@@ -991,6 +992,7 @@ export async function createIssue(
 			statuses: fields.statuses
 		}
 	);
+	dispatchWebhooks(ctx, p, { kind: 'issue_created', number: row.number });
 	return { number: row.number };
 }
 
@@ -1082,13 +1084,8 @@ export async function updateIssue(
 		patch.description === undefined
 			? null
 			: linkAttachmentsQuery(ctx, { projectId: p.id, issueId: cur.id }, patch.description);
-	await applyPatch(
-		ctx,
-		cur,
-		patch,
-		describeChanges(fields, cur, patch, otherUsers),
-		link ? [link] : []
-	);
+	const changes = describeChanges(fields, cur, patch, otherUsers);
+	await applyPatch(ctx, cur, patch, changes, link ? [link] : []);
 	const events = updateEventsOf(cur, patch);
 	if (events.length > 0) {
 		await notify(
@@ -1110,6 +1107,8 @@ export async function updateIssue(
 			}
 		);
 	}
+	if (changes.length > 0)
+		dispatchWebhooks(ctx, p, { kind: 'issue_updated', number: cur.number, changes });
 	return changed;
 }
 
@@ -1214,13 +1213,15 @@ export async function moveIssue(ctx: AppContext, key: string, input: unknown): P
 	// 元の位置に落とし直しただけなら何もしない（更新日時を進めず、ウォッチしている人も未読にしない）
 	if (!statusChanged && position === cur.position) return;
 	const patch = { status: data.status, position };
-	await applyPatch(ctx, cur, patch, fields ? describeChanges(fields, cur, patch) : []);
+	const changes = fields ? describeChanges(fields, cur, patch) : [];
+	await applyPatch(ctx, cur, patch, changes);
 	if (statusChanged) {
 		await notify(ctx, {
 			project: p,
 			issue: { id: cur.id, number: cur.number, title: cur.title },
 			events: [{ kind: 'status_changed', from: cur.status, to: data.status }]
 		});
+		dispatchWebhooks(ctx, p, { kind: 'issue_updated', number: cur.number, changes });
 	}
 }
 
@@ -1240,4 +1241,5 @@ export async function deleteIssue(ctx: AppContext, key: string, number: number):
 			.where(eq(issue.id, cur.id)),
 		ctx.db.update(issue).set({ parentId: null }).where(eq(issue.parentId, cur.id))
 	]);
+	dispatchWebhooks(ctx, p, { kind: 'issue_deleted', number: cur.number });
 }

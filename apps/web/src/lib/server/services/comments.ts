@@ -8,6 +8,7 @@ import { REACTION_EMOJIS, type ReactionGroup } from '../../reactions';
 import { comment, commentReaction, issue as issueTable, user } from '../db/schema';
 import { AppError } from '../errors';
 import { notify } from '../notifications';
+import { dispatchWebhooks } from '../webhooks/dispatch';
 import { parse } from '../validation';
 import { linkAttachments } from './attachment-links';
 import { findCustomEmojiByName } from './custom-emojis';
@@ -143,6 +144,11 @@ export async function addComment(
 		project,
 		issue: { id: issue.id, number: issue.number, title: issue.title },
 		events: [{ kind: 'commented', commentId: id, body }]
+	});
+	dispatchWebhooks(ctx, project, {
+		kind: 'issue_commented',
+		number: issue.number,
+		comment: { id, body, createdAt: new Date() }
 	});
 	return { id };
 }

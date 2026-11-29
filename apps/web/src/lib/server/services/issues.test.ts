@@ -1196,7 +1196,8 @@ describe('issues', () => {
 			expect(await createIssue(as(member), 'ACME', { title: '子', parentNumber: 1 })).toEqual({
 				number: 2
 			});
-			expect(roundTrips(db) - before).toBe(2);
+			// 読み取り・書き込み・レスポンスの後の webhook の読み取り
+			expect(roundTrips(db) - before).toBe(3);
 			expect((await getIssue(as(member), 'ACME', 2)).issue.parent).toEqual({
 				number: 1,
 				title: '親'
@@ -1206,8 +1207,8 @@ describe('issues', () => {
 		it('createIssue that assigns someone notifies them without reading the project again', async () => {
 			const before = roundTrips(db);
 			await createIssue(as(member), 'ACME', { title: 'A', assigneeIds: [guest.id] });
-			// 読み取り・書き込み・通知の書き込み・メールの宛先
-			expect(roundTrips(db) - before).toBe(4);
+			// 読み取り・書き込み・通知の書き込み・メールの宛先・webhook の読み取り
+			expect(roundTrips(db) - before).toBe(5);
 			expect((await listNotifications(as(guest))).map((n) => n.type)).toEqual(['assigned']);
 			await Promise.all(base.pending);
 			expect(base.sent.map((m) => m.to)).toEqual([guest.email]);
@@ -1220,7 +1221,8 @@ describe('issues', () => {
 				'title',
 				'priority'
 			]);
-			expect(roundTrips(db) - before).toBe(2);
+			// 読み取り・書き込み・レスポンスの後の webhook の読み取り
+			expect(roundTrips(db) - before).toBe(3);
 			expect(await updateIssue(as(member), 'ACME', 1, { title: 'B' })).toEqual([]);
 		});
 
@@ -1229,8 +1231,8 @@ describe('issues', () => {
 			await addComment(as(guest2), 'ACME', 1, { body: 'コメント' });
 			const before = roundTrips(db);
 			await updateIssue(as(member), 'ACME', 1, { status: 'in_progress' });
-			// 読み取り・書き込み・通知の書き込み（ステータスの変更はメールで送らない）
-			expect(roundTrips(db) - before).toBe(3);
+			// 読み取り・書き込み・通知の書き込み（ステータスの変更はメールで送らない）・webhook の読み取り
+			expect(roundTrips(db) - before).toBe(4);
 			for (const a of [guest, guest2]) {
 				expect((await listNotifications(as(a))).map((n) => n.type)).toContain('status_changed');
 			}

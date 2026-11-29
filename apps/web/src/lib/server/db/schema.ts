@@ -548,6 +548,34 @@ export const notification = sqliteTable(
 	]
 );
 
+/** Webhook で送る出来事の選択。一括 API の起票・更新はそれぞれ created・updated に含める */
+export const WEBHOOK_EVENTS = ['created', 'updated', 'commented', 'deleted'] as const;
+export type WebhookEventKind = (typeof WEBHOOK_EVENTS)[number];
+
+/** プロジェクトの Webhook（管理者が設定）。送信は webhooks/dispatch.ts。secret は署名に使うので平文 */
+export const webhook = sqliteTable(
+	'webhook',
+	{
+		id: text().primaryKey(),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		name: text().notNull(),
+		url: text().notNull(),
+		secret: text().notNull(),
+		events: text({ mode: 'json' }).$type<WebhookEventKind[]>().notNull(),
+		/** 最後の送信の失敗（「HTTP 500」など）。成功したら null に戻す */
+		lastError: text('last_error'),
+		lastErrorAt: integer('last_error_at', { mode: 'timestamp_ms' }),
+		createdBy: text('created_by')
+			.notNull()
+			.references(() => user.id),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [index('webhook_project_idx').on(t.projectId)]
+);
+
 export const INTEGRATION_PROVIDERS = ['slack'] as const;
 export type IntegrationProviderId = (typeof INTEGRATION_PROVIDERS)[number];
 

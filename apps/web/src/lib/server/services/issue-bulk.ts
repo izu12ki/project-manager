@@ -1,6 +1,7 @@
 // 課題の一括起票・一括更新（API 用）。全件を検証してから 1 回の db.batch で書き込み、全件成功か全件失敗にする。
 // DB への問い合わせ回数は件数によらず一定にする（Workers のサブリクエスト数の上限があるため）。
 import { and, eq, sql } from 'drizzle-orm';
+import type { IssueChangeItem } from '#lib/labels.ts';
 import { inList } from '../db/limits';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
@@ -10,6 +11,7 @@ import type { DB } from '../db';
 import { issue, issueChange, project } from '../db/schema';
 import { AppError } from '../errors';
 import { notifyBulk } from '../notifications';
+import { dispatchWebhooks } from '../webhooks/dispatch';
 import { parse } from '../validation';
 import { linkAttachmentsQuery } from './attachment-links';
 import {
@@ -158,6 +160,7 @@ export async function bulkCreateIssues(
 			events: createEventsOf(val)
 		}))
 	});
+	dispatchWebhooks(ctx, p, { kind: 'issues_bulk_created', issueIds: ids });
 	return { numbers: ids.map((id) => numberById.get(id)!) };
 }
 
@@ -215,6 +218,8 @@ export async function bulkUpdateIssues(
 		loadFormerAssigneeNames(ctx.db, fields, changed)
 	]);
 	const stmts = [];
+	/** Webhook で送る、課題ごとの変更（編集履歴と同じもの） */
+	const hookItems: { issueId: string; changes: IssueChangeItem[] }[] = [];
 	for (const { cur, patch } of changed) {
 		if (patch.status !== undefined) patch.position = positionOf(patch.status);
 		stmts.push(
@@ -222,6 +227,7 @@ export async function bulkUpdateIssues(
 		);
 		const changes = describeChanges(fields, cur, patch, otherUsers);
 		if (changes.length > 0) {
+			hookItems.push({ issueId: cur.id, changes });
 			stmts.push(
 				ctx.db
 					.insert(issueChange)
@@ -253,5 +259,7 @@ export async function bulkUpdateIssues(
 			events: updateEventsOf(cur, patch)
 		}))
 	});
+	if (hookItems.length > 0)
+		dispatchWebhooks(ctx, p, { kind: 'issues_bulk_updated', items: hookItems });
 	return { numbers };
 }

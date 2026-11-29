@@ -18,7 +18,9 @@ import {
 } from './issue-fields';
 import { getProjectSettingsRows } from './project-settings';
 import { listMembers, requireProject } from './projects';
+import { byProjectId } from './project-access';
 import { listUsers } from './users';
+import { createWebhook, webhooksQuery } from './webhooks';
 
 describe('getProjectSettingsRows', () => {
 	it('returns the same rows as the single-purpose functions in one round trip', async () => {
@@ -33,6 +35,11 @@ describe('getProjectSettingsRows', () => {
 		for (const key of ['OTHER', 'ACME']) {
 			await createCategory(as(admin), key, { name: `${key} カテゴリー` });
 			await createMilestone(as(admin), key, { name: `${key} v1` });
+			await createWebhook(as(admin), key, {
+				name: `${key} の受け口`,
+				url: 'https://hooks.example.com/a',
+				events: ['created']
+			});
 		}
 		await createInvitation(
 			as(admin),
@@ -57,8 +64,10 @@ describe('getProjectSettingsRows', () => {
 			invitations: await listPendingInvitations(ctx, { projectId: p.id }),
 			issueTypes: await listIssueTypes(ctx, 'ACME'),
 			categories: await listCategories(ctx, 'ACME'),
-			milestones: await listMilestones(ctx, 'ACME')
+			milestones: await listMilestones(ctx, 'ACME'),
+			webhooks: await webhooksQuery(db, byProjectId(p.id))
 		});
+		expect(rows.webhooks.map((w) => w.name)).toEqual(['ACME の受け口']);
 		expect(rows.invitations.map((i) => [i.email, i.projects.map((x) => x.name)])).toEqual([
 			['both@example.com', ['Acme', 'Other']]
 		]);

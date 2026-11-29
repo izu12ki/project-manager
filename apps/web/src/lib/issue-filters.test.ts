@@ -99,6 +99,13 @@ describe('parseListFilters', () => {
 		});
 	});
 
+	it('画面で「指定なし」（due が空）を選んだら、残っている日付は使わない', () => {
+		// 「期間を指定」で日付を入れた後に「指定なし」を選ぶと、日付欄の値も一緒に送られてくる
+		expect(p('due=&dueFrom=2026-01-01&dueTo=').due).toBeUndefined();
+		// API は due を省いて日付だけを付けられる（空の due も省いたのと同じ）
+		expect(p('due=&dueFrom=2026-01-01', 'api').due).toEqual({ kind: 'range', from: '2026-01-01' });
+	});
+
 	it('range は日付がなくても残る。不正な日付は捨て、日付だけなら range', () => {
 		expect(p('due=range').due).toEqual({ kind: 'range' });
 		expect(p('due=range&dueFrom=2026-11-01&dueTo=').due).toEqual({

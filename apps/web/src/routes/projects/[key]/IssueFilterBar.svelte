@@ -95,6 +95,15 @@
 		form.requestSubmit();
 	}
 
+	/** 「期間を指定」以外を選んだら、日付欄を送らない（フォームの change がこの後に送る） */
+	function onDueChange(e: Event & { currentTarget: HTMLSelectElement }) {
+		const off = e.currentTarget.value !== 'range';
+		for (const name of ['dueFrom', 'dueTo']) {
+			const input = form.elements.namedItem(name);
+			if (input instanceof HTMLInputElement) input.disabled = off;
+		}
+	}
+
 	const DUE_OPTIONS: [DueKind | '', string][] = [
 		['', '指定なし'],
 		['overdue', '期限切れ'],
@@ -246,9 +255,16 @@
 			<div class="field gap-1.5">
 				<label class="label text-[0.8125rem]" for="filter-due">期限日</label>
 				<div class="flex flex-wrap items-center gap-1.5">
-					<select class="select w-32" id="filter-due" name="due">
+					<!-- 選択は value で表す（option の selected 属性だけでは、ユーザーが選んだ後の表示が URL に戻らない） -->
+					<select
+						class="select w-32"
+						id="filter-due"
+						name="due"
+						value={filters.due?.kind ?? ''}
+						onchange={onDueChange}
+					>
 						{#each DUE_OPTIONS as [value, label] (value)}
-							<option {value} selected={(filters.due?.kind ?? '') === value}>{label}</option>
+							<option {value}>{label}</option>
 						{/each}
 					</select>
 					{#if filters.due?.kind === 'range'}

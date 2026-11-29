@@ -86,8 +86,14 @@ export function isYmd(s: string): boolean {
 	return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === s;
 }
 
-function dueFilter(q: URLSearchParams, today: string): DueFilter | undefined {
-	const kind = q.get('due') || (q.get('dueFrom') || q.get('dueTo') ? 'range' : '');
+/**
+ * 期限日の絞り込み。日付だけ（due なし）は range として扱う。ただし画面は期限日の選択を必ず送るので、
+ * 画面の due が空（「指定なし」）なら、残って送られてきた日付欄の値は使わない
+ */
+function dueFilter(q: URLSearchParams, today: string, set: FilterParamSet): DueFilter | undefined {
+	const due = q.get('due');
+	const dates = !!(q.get('dueFrom') || q.get('dueTo'));
+	const kind = set === 'page' && due !== null ? due : due || (dates ? 'range' : '');
 	switch (kind) {
 		case 'overdue':
 			return { kind, to: today };
@@ -141,7 +147,7 @@ export function parseListFilters(
 		PRIORITIES.includes(v as Priority)
 	);
 	if (priorities.length > 0) f.priorities = priorities;
-	const due = dueFilter(q, today);
+	const due = dueFilter(q, today, set);
 	if (due) f.due = due;
 	const kw = q.get('q')?.trim().slice(0, Q_MAX);
 	if (kw) f.q = kw;

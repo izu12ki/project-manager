@@ -1147,12 +1147,14 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL((url) => !url.searchParams.has('reporter'));
 	// 絞り込みを外しても、開いている間は閉じない
 	await expect(details).toHaveAttribute('open');
-	await details.getByLabel('期限日').selectOption({ label: '期限切れ' });
+	await details.getByLabel('期限日', { exact: true }).selectOption({ label: '期限切れ' });
 	await expect(page).toHaveURL(/[?&]due=overdue(&|$)/);
 	// 「期間を指定」は日付が空でもそのまま。日付欄が出る
-	await details.getByLabel('期限日').selectOption({ label: '期間を指定' });
+	await details.getByLabel('期限日', { exact: true }).selectOption({ label: '期間を指定' });
 	await expect(page).toHaveURL(/[?&]due=range(&|$)/);
-	await expect(details.getByLabel('期限日').locator('option:checked')).toHaveText('期間を指定');
+	await expect(details.getByLabel('期限日', { exact: true }).locator('option:checked')).toHaveText(
+		'期間を指定'
+	);
 	await details.getByLabel('期限日の開始').fill('2026-01-01');
 	await expect(page).toHaveURL(/[?&]dueFrom=2026-01-01(&|$)/);
 	await expect(details.getByLabel('期限日の終了')).toBeVisible();
@@ -1164,6 +1166,15 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 		)
 	).toBe(true);
 	await page.setViewportSize({ width: 1280, height: 720 });
+	// 日付を入れた後に「指定なし」に戻すと、日付の絞り込みも外れる
+	await details.getByLabel('期限日', { exact: true }).selectOption({ label: '指定なし' });
+	await expect(page).toHaveURL(
+		(url) => url.searchParams.get('due') === '' && !url.searchParams.has('dueFrom')
+	);
+	await expect(details.getByLabel('期限日の開始')).toBeHidden();
+	await expect(details.getByLabel('期限日', { exact: true }).locator('option:checked')).toHaveText(
+		'指定なし'
+	);
 
 	// 列見出しで並べ替える。開始日が空の課題は末尾。並べ替えと絞り込みは、どちらを変えても他方が残る
 	await page.goto('/projects/ACME');

@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ISSUE_SORT_KEYS, type IssueSort } from '#lib/issue-sort.ts';
+import type { ListFilters } from '#lib/issue-filters.ts';
 import { ISSUE_PAGE_SIZE } from '#lib/pagination.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
@@ -28,6 +29,8 @@ import {
 	listIssues,
 	listParentCandidates,
 	PARENT_CANDIDATE_LIMIT,
+	toListFilters,
+	updateIssue,
 	type IssueFilters
 } from './issues';
 import { listAssignableUsers, requireProject } from './projects';
@@ -139,7 +142,7 @@ describe('getIssueListRows', () => {
 			[{ q: '#1' }, [1]]
 		];
 		for (const [filters, numbers] of cases) {
-			const rows = await getIssueListRows(as(member), 'ACME', filters, sort);
+			const rows = await getIssueListRows(as(member), 'ACME', toListFilters(filters), sort);
 			expect(
 				rows.issues.map((i) => i.number),
 				JSON.stringify(filters)
@@ -172,7 +175,7 @@ describe('getIssueListRows', () => {
 			[{ status: 'done' }, [5]]
 		];
 		for (const [filters, numbers] of cases) {
-			const rows = await getIssueListRows(as(member), 'ACME', filters, sort);
+			const rows = await getIssueListRows(as(member), 'ACME', toListFilters(filters), sort);
 			expect(
 				rows.issues.map((i) => i.number),
 				JSON.stringify(filters)
@@ -273,7 +276,13 @@ describe('getIssueListRows', () => {
 
 		// 総数は絞り込みの後の件数（#5 からの偶数番目 60 件が todo、#1・#3 は todo、#2 は in_progress）
 		const todoPages = Math.ceil(62 / ISSUE_PAGE_SIZE);
-		const todo = await getIssueListRows(as(member), 'ACME', { status: 'todo' }, sort, todoPages);
+		const todo = await getIssueListRows(
+			as(member),
+			'ACME',
+			{ statuses: ['todo'] },
+			sort,
+			todoPages
+		);
 		expect(todo.total).toBe(62);
 		expect(todo.issues).toHaveLength(62 - (todoPages - 1) * ISSUE_PAGE_SIZE);
 	});
@@ -281,6 +290,104 @@ describe('getIssueListRows', () => {
 	it('reads everything in one round trip', async () => {
 		const before = roundTrips(db);
 		await getIssueListRows(as(member), 'ACME', { q: 'ACME-1' }, { key: 'due', order: 'asc' });
+		expect(roundTrips(db) - before).toBe(1);
+	});
+
+	/** 複数の値の絞り込みには単一値の listIssues の期待値がないので、番号と総数を直接確かめる */
+	async function expectNumbers(cases: [ListFilters, number[]][]) {
+		const sort: IssueSort = { key: 'number', order: 'desc' };
+		for (const [filters, numbers] of cases) {
+			const rows = await getIssueListRows(as(member), 'ACME', filters, sort);
+			expect(
+				rows.issues.map((i) => i.number),
+				JSON.stringify(filters)
+			).toEqual(numbers);
+			expect(rows.total, JSON.stringify(filters)).toBe(numbers.length);
+		}
+	}
+
+	it('複数の値は項目の中で OR、項目どうしは AND', async () => {
+		const [cat] = await listCategories(as(admin), 'ACME');
+		const [ms] = await listMilestones(as(admin), 'ACME');
+		const [, bugType] = await listIssueTypes(as(admin), 'ACME');
+		await expectNumbers([
+			[{ statuses: ['todo', 'in_progress'] }, [3, 2, 1]],
+			[{ assigneeIds: [guest.id, member.id] }, [3, 1]],
+			[{ priorities: ['high', 'none'] }, [3, 2, 1]],
+			[{ priorities: ['high', 'none'], statuses: ['in_progress'] }, [2]],
+			[{ categoryIds: [cat.id, 'none'] }, [3, 2, 1]],
+			[{ milestoneIds: [ms.id, 'none'], assigneeIds: [member.id] }, [3, 1]],
+			[{ typeIds: [bugType.id] }, [1]],
+			[{ reporterIds: [guest.id] }, [2]],
+			[{ reporterIds: [member.id, guest.id], statuses: ['open'] }, [3, 2, 1]]
+		]);
+	});
+
+	it('担当者に人と未割当を一緒に選べる', async () => {
+		await expectNumbers([
+			[{ assigneeIds: [guest.id, 'none'] }, [2, 1]],
+			[{ assigneeIds: ['none'] }, [2]],
+			[{ assigneeIds: ['none', member.id], statuses: ['in_progress'] }, [2]]
+		]);
+	});
+
+	it('期限切れは今日を含み完了を含まない', async () => {
+		await updateIssue(as(member), 'ACME', 3, { status: 'done', dueDate: '2026-11-01' });
+		await expectNumbers([
+			[{ due: { kind: 'overdue', to: '2026-11-10' } }, [2]],
+			[{ due: { kind: 'overdue', to: '2026-11-30' } }, [2, 1]],
+			[{ due: { kind: 'overdue', to: '2026-11-30' }, statuses: ['done'] }, []],
+			[{ due: { kind: 'overdue', to: '2026-11-30' }, statuses: ['todo', 'done'] }, [1]],
+			[{ due: { kind: 'overdue', to: '2026-11-30' }, statuses: ['open'] }, [2, 1]],
+			// 完了は期限切れにならないが、期間の絞り込みには入る
+			[{ due: { kind: 'range', to: '2026-11-30' } }, [3, 2, 1]]
+		]);
+	});
+
+	it('期限日の範囲・未設定・日付のない range', async () => {
+		await expectNumbers([
+			[{ due: { kind: 'week', from: '2026-11-09', to: '2026-11-15' } }, [2]],
+			[{ due: { kind: 'range', from: '2026-11-11' } }, [1]],
+			[{ due: { kind: 'range', to: '2026-11-10' } }, [2]],
+			[{ due: { kind: 'range' } }, [3, 2, 1]],
+			[{ due: { kind: 'none' } }, [3]]
+		]);
+	});
+
+	it('担当者・登録者とステータスの組み合わせで、完了・ほかのプロジェクトの課題が正しく扱われる', async () => {
+		await createIssue(as(member), 'ACME', {
+			title: '完了した課題',
+			assigneeIds: [member.id],
+			status: 'done'
+		});
+		// 担当者・登録者の索引から読むと、ほかのプロジェクトの課題も索引には出てくる
+		await db
+			.update(issue)
+			.set({ assigneeIds: [member.id], reporterId: member.id })
+			.where(eq(issue.title, '別プロジェクトの課題'));
+		await expectNumbers([
+			[{ assigneeIds: [member.id, guest.id], statuses: ['open'] }, [3, 1]],
+			[{ assigneeIds: [member.id], statuses: ['todo', 'done'] }, [5, 3, 1]],
+			[{ assigneeIds: [member.id], statuses: ['todo', 'in_progress'] }, [3, 1]],
+			[{ assigneeIds: [member.id, 'none'], statuses: ['open'] }, [3, 2, 1]],
+			[{ reporterIds: [member.id] }, [5, 3, 1]],
+			[{ reporterIds: [member.id], statuses: ['done'] }, [5]],
+			[{ reporterIds: [member.id], assigneeIds: [guest.id] }, [1]]
+		]);
+	});
+
+	it('複数の値・登録者・期限日で絞っても D1 への往復は 1 回', async () => {
+		const before = roundTrips(db);
+		await getIssueListRows(
+			as(member),
+			'ACME',
+			{
+				assigneeIds: [member.id, guest.id],
+				reporterIds: [member.id],
+				due: { kind: 'overdue', to: '2026-11-30' }
+			},
+			{ key: 'due', order: 'asc' }
+		);
 		expect(roundTrips(db) - before).toBe(1);
 	});
 });

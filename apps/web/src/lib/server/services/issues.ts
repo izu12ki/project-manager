@@ -3,8 +3,10 @@ import {
 	asc,
 	desc,
 	eq,
+	gte,
 	isNotNull,
 	isNull,
+	lte,
 	ne,
 	or,
 	sql,
@@ -26,6 +28,7 @@ import {
 	type StatusDef
 } from '#lib/labels.ts';
 import { BOARD_COLUMN_MAX, BOARD_PAGE_SIZE, type BoardLimits } from '#lib/board-limits.ts';
+import { normalizeStatuses, type DueFilter, type ListFilters } from '#lib/issue-filters.ts';
 import { DEFAULT_ISSUE_SORT, type IssueSort } from '#lib/issue-sort.ts';
 import { cachedRead } from '../db/cached-read';
 import { authorize, can } from '../authz';
@@ -292,14 +295,45 @@ async function selectIssues(db: DB, where: SQL | undefined, order: SQL[]) {
 	return toIssueListItems(await issueListQuery(db, where, order));
 }
 
-/** ID の配列の列で絞る。'none' は空配列、それ以外はその ID を含む課題 */
+/** 値が 1 つなら =、複数なら IN（配列は変数 1 個で渡す。D1 は 1 文 100 変数まで） */
+function oneOf(col: SQLiteColumn, values: readonly string[]): SQL {
+	return values.length === 1 ? eq(col, values[0]) : inList(col, values);
+}
+
+/** 'none'（未設定・未割当）とそれ以外の値に分ける */
+function splitNone(values: readonly string[] | undefined) {
+	return {
+		ids: (values ?? []).filter((v) => v !== 'none'),
+		none: !!values?.includes('none')
+	};
+}
+
+/**
+ * ID の配列の列で絞る。'none' は空配列、それ以外はその ID のどれかを含む課題。
+ * 値が 1 つなら、複数の値の絞り込みを入れる前と同じ式にする（カンバン・タイムラインの文を変えない）
+ */
+export function idsAnyCond(
+	col: typeof issue.assigneeIds | typeof issue.categoryIds,
+	values: readonly string[] | undefined
+): SQL | undefined {
+	if (!values?.length) return undefined;
+	const { ids, none } = splitNone(values);
+	return or(
+		none ? sql`json_array_length(${col}) = 0` : undefined,
+		ids.length === 0
+			? undefined
+			: ids.length === 1
+				? sql`exists (select 1 from json_each(${col}) where value = ${ids[0]})`
+				: sql`exists (select 1 from json_each(${col}) where ${inList(sql`value`, ids)})`
+	);
+}
+
+/** ID の配列の列で絞る（値 1 つ）。'none' は空配列、それ以外はその ID を含む課題 */
 export function idsCond(
 	col: typeof issue.assigneeIds | typeof issue.categoryIds,
 	value: string | undefined
 ): SQL | undefined {
-	if (!value) return undefined;
-	if (value === 'none') return sql`json_array_length(${col}) = 0`;
-	return sql`exists (select 1 from json_each(${col}) where value = ${value})`;
+	return idsAnyCond(col, value ? [value] : undefined);
 }
 
 /** ステータスで絞る。'open' は完了以外 */
@@ -308,12 +342,24 @@ export function statusCond(value: string | undefined): SQL | undefined {
 	return value === 'open' ? ne(issue.status, DONE_STATUS) : eq(issue.status, value);
 }
 
-function optionCond(
+/** 種別・マイルストーンで絞る。'none' は未設定 */
+function optionAnyCond(
 	col: typeof issue.typeId | typeof issue.milestoneId,
-	value: string | undefined
+	values: readonly string[] | undefined
 ): SQL | undefined {
-	if (!value) return undefined;
-	return value === 'none' ? isNull(col) : eq(col, value);
+	if (!values?.length) return undefined;
+	const { ids, none } = splitNone(values);
+	return or(none ? isNull(col) : undefined, ids.length > 0 ? oneOf(col, ids) : undefined);
+}
+
+/** 期限日で絞る（両端を含む）。完了以外に限る「期限切れ」は、ステータスの側（effectiveStatuses）で重ねる */
+function dueCond(due: DueFilter | undefined): SQL | undefined {
+	if (!due) return undefined;
+	if (due.kind === 'none') return isNull(issue.dueDate);
+	return and(
+		due.from ? gte(issue.dueDate, due.from) : undefined,
+		due.to ? lte(issue.dueDate, due.to) : undefined
+	);
 }
 
 /**
@@ -341,13 +387,28 @@ function keywordCond(projectKey: string, q: string | undefined): SQL | undefined
 	return or(...conds);
 }
 
+/** 単一の値の絞り込み（カンバン・タイムライン）を、課題一覧と API の形（値の配列）に直す */
+export function toListFilters(f: IssueFilters): ListFilters {
+	const one = (v: string | undefined) => (v ? [v] : undefined);
+	return {
+		statuses: one(f.status),
+		unscheduled: f.unscheduled,
+		typeIds: one(f.typeId),
+		assigneeIds: one(f.assigneeId),
+		priorities: f.priority ? [f.priority] : undefined,
+		categoryIds: one(f.categoryId),
+		milestoneIds: one(f.milestoneId),
+		q: f.q
+	};
+}
+
 /** 一覧の絞り込み。プロジェクトは of で絞る（ID でもキーの副問い合わせでもよい）。キーは「ACME-12」の番号検索に使う */
 export function filterConds(
 	projectKey: string,
 	of: ProjectCond,
 	filters: IssueFilters
 ): SQL | undefined {
-	return issueConds(projectKey, filters, {
+	return issueConds(projectKey, toListFilters(filters), {
 		project: of(issue.projectId),
 		status: statusCond(filters.status),
 		assignee: idsCond(issue.assigneeIds, filters.assigneeId)
@@ -355,44 +416,74 @@ export function filterConds(
 }
 
 /**
- * 課題一覧の画面と API の一覧の絞り込み。filterConds と同じ課題に当たり、D1 が読む行を減らす形にする
+ * 実際に使うステータス。「期限切れ」は完了以外に限るので、ステータスの指定と重ねる。
+ * undefined はすべて、null はどの課題にも当たらない（ステータスで「完了」だけを選んで期限切れで絞ったとき）
+ */
+function effectiveStatuses(f: ListFilters): string[] | undefined | null {
+	const statuses = normalizeStatuses(f.statuses ?? []);
+	if (f.due?.kind !== 'overdue') return statuses;
+	if (!statuses || statuses[0] === 'open') return ['open'];
+	const open = statuses.filter((s) => s !== DONE_STATUS);
+	return open.length > 0 ? open : null;
+}
+
+/**
+ * 担当者の索引（issue_assignee）の「完了か」。すべて完了以外なら false、すべて完了なら true、
+ * 混ざるか指定なしなら undefined（両方を読む）
+ */
+function doneSide(statuses: string[] | undefined | null): boolean | undefined {
+	if (!statuses) return undefined;
+	if (statuses.every((s) => s !== DONE_STATUS)) return false;
+	if (statuses.every((s) => s === DONE_STATUS)) return true;
+	return undefined;
+}
+
+/**
+ * 課題一覧の画面と API の一覧の絞り込み。filterConds と同じ考え方で値の配列を受け、D1 が読む行を減らす形にする
  * （1 ページ分を番号などの順に読んで止める一覧より、件数を数える文で効く）。
  * - 完了以外: status <> 'done' は索引の範囲にならず、完了した課題も読む。プロジェクトの完了以外のステータスの IN にして、
- *   issue_board_idx（プロジェクト・ステータス）の範囲だけを読む（課題のステータスは必ずプロジェクトのステータスにある）
- * - 担当者: その人の課題を issue_assignee から読む。プロジェクトの条件は +project_id にして、SQLite にプロジェクトの索引を
- *   使わせない（使うとプロジェクトの課題をすべて読み、担当者を 1 件ずつ確かめる）。
- *   カンバン・タイムラインはプロジェクトの索引で並べて読むので、こちらは使わない
+ *   issue_board_idx（プロジェクト・ステータス）の範囲だけを読む（課題のステータスは必ずプロジェクトのステータスにある）。
+ *   個々のステータスを複数選んだときも IN で、同じ索引の範囲を読む
+ * - 担当者（人だけ）: その人たちの課題を issue_assignee から読む。プロジェクトの条件は +project_id にして、SQLite にプロジェクトの
+ *   索引を使わせない（使うとプロジェクトの課題をすべて読み、担当者を 1 件ずつ確かめる）。
+ *   未割当を一緒に選んだときは、担当者のいない課題は索引にないので、プロジェクトの課題を読んで JSON の列で確かめる
+ * - 登録者: 担当者を索引から読まないときは、同じく +project_id にして issue_reporter_idx から読む。担当者（人）と一緒のときも
+ *   SQLite は issue_reporter_idx を選び、担当者を副問い合わせで確かめる（2026-11 に EXPLAIN QUERY PLAN で確認。
+ *   どちらで読んでも、読む行はその人たちの課題の数）
+ * カンバン・タイムラインはプロジェクトの索引で並べて読むので、こちらは使わない
  */
 export function listFilterConds(
 	projectKey: string,
 	of: ProjectCond,
-	filters: IssueFilters
+	filters: ListFilters
 ): SQL | undefined {
-	const assigneeId =
-		filters.assigneeId && filters.assigneeId !== 'none' ? filters.assigneeId : undefined;
-	const status = filters.status;
-	// 担当者の索引の「完了か」。ステータスで絞るときは、その側だけを読む
-	const done = status === undefined ? undefined : status === DONE_STATUS;
+	const statuses = effectiveStatuses(filters);
+	const { ids: assigneeUsers, none: unassigned } = splitNone(filters.assigneeIds);
+	const byAssignee = assigneeUsers.length > 0 && !unassigned;
+	const byReporter = !byAssignee && !!filters.reporterIds?.length;
+	const done = doneSide(statuses);
 	return issueConds(projectKey, filters, {
-		project: assigneeId ? of(sql`+${issue.projectId}`) : of(issue.projectId),
+		project: byAssignee || byReporter ? of(sql`+${issue.projectId}`) : of(issue.projectId),
 		status:
-			status === 'open'
-				? sql`${issue.status} in (select ${issueStatus.key} from ${issueStatus}
+			statuses === null
+				? sql`0`
+				: statuses?.[0] === 'open'
+					? sql`${issue.status} in (select ${issueStatus.key} from ${issueStatus}
 					where ${and(of(issueStatus.projectId), ne(issueStatus.key, DONE_STATUS))})`
-				: statusCond(status),
-		assignee: assigneeId
+					: statuses && oneOf(issue.status, statuses),
+		assignee: byAssignee
 			? sql`${issue.id} in (select ${issueAssignee.issueId} from ${issueAssignee}
 				where ${and(
-					eq(issueAssignee.userId, assigneeId),
+					oneOf(issueAssignee.userId, assigneeUsers),
 					done === undefined ? undefined : eq(issueAssignee.done, done)
 				)})`
-			: idsCond(issue.assigneeIds, filters.assigneeId)
+			: idsAnyCond(issue.assigneeIds, filters.assigneeIds)
 	});
 }
 
 function issueConds(
 	projectKey: string,
-	filters: IssueFilters,
+	filters: ListFilters,
 	c: { project: SQL; status: SQL | undefined; assignee: SQL | undefined }
 ): SQL | undefined {
 	return and(
@@ -400,11 +491,13 @@ function issueConds(
 		isNull(issue.deletedAt),
 		c.status,
 		filters.unscheduled ? and(isNull(issue.startDate), isNull(issue.dueDate)) : undefined,
-		filters.priority ? eq(issue.priority, filters.priority) : undefined,
+		filters.priorities?.length ? oneOf(issue.priority, filters.priorities) : undefined,
 		c.assignee,
-		idsCond(issue.categoryIds, filters.categoryId),
-		optionCond(issue.typeId, filters.typeId),
-		optionCond(issue.milestoneId, filters.milestoneId),
+		idsAnyCond(issue.categoryIds, filters.categoryIds),
+		optionAnyCond(issue.typeId, filters.typeIds),
+		optionAnyCond(issue.milestoneId, filters.milestoneIds),
+		filters.reporterIds?.length ? oneOf(issue.reporterId, filters.reporterIds) : undefined,
+		dueCond(filters.due),
 		keywordCond(projectKey, filters.q)
 	);
 }

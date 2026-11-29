@@ -5,6 +5,7 @@ import { ISSUE_PAGE_SIZE, lastPage, parsePage, withPage } from '#lib/pagination.
 import { appContext } from '#lib/server/context.ts';
 import { handleLoad } from '#lib/server/errors.ts';
 import { getIssueListRows } from '#lib/server/services/issue-list.ts';
+import { toListFilters } from '#lib/server/services/issues.ts';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, params, url }) => {
@@ -26,7 +27,9 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 	};
 	const sort = parseIssueSort(q);
 	const page = parsePage(q);
-	const rows = await handleLoad(() => getIssueListRows(ctx, params.key, filters, sort, page));
+	const rows = await handleLoad(() =>
+		getIssueListRows(ctx, params.key, toListFilters(filters), sort, page)
+	);
 	// 課題が減った後の古いリンクなどで最後のページを越えたら、最後のページへ
 	const last = lastPage(rows.total, ISSUE_PAGE_SIZE);
 	if (page > last) redirect(303, `${url.pathname}${withPage(q, last)}`);

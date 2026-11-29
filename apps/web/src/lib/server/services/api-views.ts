@@ -12,7 +12,7 @@ import {
 	issueListQuery,
 	sortOrder,
 	toIssueListItems,
-	type IssueFilters
+	toListFilters
 } from './issues';
 import { countQuery, onlyStatusFilter, statusCountQuery } from './issue-list';
 import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
@@ -135,21 +135,21 @@ export async function listApiIssues(ctx: AppContext, key: string, query: URLSear
 		limit: query.get('limit') ?? undefined,
 		offset: query.get('offset') ?? undefined
 	});
-	const filters: IssueFilters = {
+	const filters = toListFilters({
 		status: (query.get('status') || undefined) as Status | undefined,
 		assigneeId: query.get('assigneeId') || undefined,
 		typeId: query.get('typeId') || undefined,
 		categoryId: query.get('categoryId') || undefined,
 		milestoneId: query.get('milestoneId') || undefined,
 		q: query.get('q') || undefined
-	};
+	});
 	const { db } = ctx;
 	const where = listFilterConds(key, ofProject(db, key), filters);
 	const [access, rows, [{ total }]] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		issueListQuery(db, where, sortOrder(DEFAULT_ISSUE_SORT)).limit(limit).offset(offset),
 		onlyStatusFilter(filters)
-			? statusCountQuery(db, ofProject(db, key), filters.status)
+			? statusCountQuery(db, ofProject(db, key), filters.statuses)
 			: countQuery(db, where)
 	]);
 	const p = checkProjectAccess(ctx, access);

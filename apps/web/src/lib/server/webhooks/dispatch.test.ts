@@ -224,6 +224,54 @@ describe('dispatchWebhooks', () => {
 		expect(JSON.stringify(body)).not.toContain('長い本文');
 	});
 
+	describe('一括更新のコメント（画面のまとめて操作）', () => {
+		const createdAt = new Date('2026-11-30T03:04:05.000Z');
+		const trigger = async (withComment: boolean) => ({
+			kind: 'issues_bulk_updated' as const,
+			items: [
+				{
+					issueId: await idOf(1),
+					changes: [{ field: 'title' as const, from: 'x', to: 'X' }],
+					...(withComment ? { commentId: 'c-1' } : {})
+				},
+				{ issueId: await idOf(2), changes: [], ...(withComment ? { commentId: 'c-2' } : {}) }
+			],
+			...(withComment ? { comment: { body: 'リリース済み', createdAt } } : {})
+		});
+
+		it('コメントは本文に 1 回、課題ごとに ID と URL', async () => {
+			await seedIssues('x', 'y');
+			dispatchWebhooks(as(admin), { id: acme.id, key: 'ACME', name: 'Acme' }, await trigger(true));
+			await flush();
+			expect(posts).toHaveLength(1);
+			const { body } = posts[0];
+			expect(body.event).toBe('issues_bulk_updated');
+			expect(body.comment).toEqual({
+				author: { id: admin.id, name: admin.name },
+				body: 'リリース済み',
+				createdAt: '2026-11-30T03:04:05.000Z'
+			});
+			expect(body.items?.map((i) => i.comment)).toEqual([
+				{ id: 'c-1', url: `${body.items![0].issue.url}#comment-c-1` },
+				{ id: 'c-2', url: `${body.items![1].issue.url}#comment-c-2` }
+			]);
+			expect(body.items?.[1].changes).toEqual([]);
+		});
+
+		it('コメント付きは「コメント」だけを選んだ webhook にも送り、コメントなしは送らない', async () => {
+			await seedIssues('x', 'y');
+			await db.delete(webhook);
+			await addHook(acme.id, { events: ['commented'] });
+			const p = { id: acme.id, key: 'ACME', name: 'Acme' };
+			dispatchWebhooks(as(admin), p, await trigger(false));
+			await flush();
+			expect(posts).toEqual([]);
+			dispatchWebhooks(as(admin), p, await trigger(true));
+			await flush();
+			expect(posts).toHaveLength(1);
+		});
+	});
+
 	it('選んでいない出来事は送らない', async () => {
 		await db.delete(webhook);
 		await addHook(acme.id, { events: ['commented'] });

@@ -8,7 +8,7 @@ import { apiUser } from '../api';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
-import { issue, webhook } from '../db/schema';
+import { issue, webhook, type WebhookEventKind } from '../db/schema';
 import { apiIssue, projectUrl } from '../services/api-views';
 import { issueListQuery, selectIssueList, toIssueListItems } from '../services/issues';
 import { eventKindOf, withoutDescriptionText, type WebhookBody } from './payload';
@@ -24,7 +24,12 @@ export type WebhookTrigger =
 	  }
 	| { kind: 'issue_deleted'; number: number }
 	| { kind: 'issues_bulk_created'; issueIds: string[] }
-	| { kind: 'issues_bulk_updated'; items: { issueId: string; changes: IssueChangeItem[] }[] };
+	| {
+			kind: 'issues_bulk_updated';
+			items: { issueId: string; changes: IssueChangeItem[]; commentId?: string }[];
+			/** 画面のまとめて操作で全課題に付けたコメント（付けたときだけ） */
+			comment?: { body: string; createdAt: Date };
+	  };
 
 type WebhookProject = { id: string; key: string; name: string };
 
@@ -113,14 +118,37 @@ async function bulkBody(
 		api: apiIssue(ctx, project.key, r)
 	}));
 	if (trigger.kind === 'issues_bulk_created') return { ...head, issues: issues.map((i) => i.api) };
-	const changesOf = new Map(trigger.items.map((it) => [it.issueId, it.changes]));
+	const itemOf = new Map(trigger.items.map((it) => [it.issueId, it]));
+	const items = issues.map((i) => {
+		const it = itemOf.get(i.id);
+		const commentId = it?.commentId;
+		return {
+			issue: i.api,
+			changes: withoutDescriptionText(it?.changes ?? []),
+			...(commentId ? { comment: { id: commentId, url: `${i.api.url}#comment-${commentId}` } } : {})
+		};
+	});
+	if (!trigger.comment) return { ...head, items };
 	return {
 		...head,
-		items: issues.map((i) => ({
-			issue: i.api,
-			changes: withoutDescriptionText(changesOf.get(i.id) ?? [])
-		}))
+		comment: {
+			author: apiUser(ctx.actor),
+			body: trigger.comment.body,
+			createdAt: trigger.comment.createdAt.toISOString()
+		},
+		items
 	};
+}
+
+/**
+ * 出来事を送る webhook の選択（webhook.events）。null は選択に関係なく送る（テスト送信）。
+ * コメント付きの一括更新は「更新」か「コメント」のどちらかを選んだ webhook に送る
+ * （コメントだけを選んだ連携にも、画面でまとめて付けたコメントが届くように）
+ */
+function eventKindsOf(trigger: WebhookTrigger): WebhookEventKind[] | null {
+	const kind = eventKindOf(trigger.kind);
+	if (kind === null) return null;
+	return trigger.kind === 'issues_bulk_updated' && trigger.comment ? [kind, 'commented'] : [kind];
 }
 
 /** 本文を 1 回だけ文字列にして、webhook ごとに署名して送る */
@@ -136,8 +164,9 @@ async function send(ctx: AppContext, hooks: Hook[], body: WebhookBody) {
 }
 
 async function run(ctx: AppContext, project: WebhookProject, trigger: WebhookTrigger) {
-	const kind = eventKindOf(trigger.kind);
-	const selected = (hooks: Hook[]) => hooks.filter((h) => kind === null || h.events.includes(kind));
+	const kinds = eventKindsOf(trigger);
+	const selected = (hooks: Hook[]) =>
+		hooks.filter((h) => kinds === null || kinds.some((k) => h.events.includes(k)));
 	if ('number' in trigger) {
 		// 1 件の出来事は、webhook と課題を同じ batch（D1 への 1 往復）で読む。D1 の往復ごとに CPU 時間が
 		// かかるので（本番の計測で、読み直しの 3 往復を含む送信で保存が 8ms → 11〜15ms）、webhook がなくても

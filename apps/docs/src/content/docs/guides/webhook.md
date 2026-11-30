@@ -26,7 +26,7 @@ description: 課題の動きを外部の URL に JSON で送る
 | `issue_commented` | コメントの投稿（画面・API） | コメント | 3（課題にコメント） |
 | `issue_deleted` | 課題の削除 | 削除 | 4（課題の削除） |
 | `issues_bulk_created` | 一括起票の API。1 回の呼び出しで 1 通 | 起票 | なし |
-| `issues_bulk_updated` | 一括更新の API。1 回の呼び出しで 1 通 | 更新 | 14（課題をまとめて更新） |
+| `issues_bulk_updated` | 一括更新の API（1 回の呼び出しで 1 通）、課題一覧のまとめて操作（25 件ごとに 1 通） | 更新（まとめて操作でコメントを付けたときは、更新かコメント） | 14（課題をまとめて更新） |
 | `ping` | テスト送信 | （常に送る） | なし |
 
 次の操作では送りません。
@@ -105,6 +105,26 @@ description: 課題の動きを外部の URL に JSON で送る
         { "field": "description", "from": null, "to": null },
         { "field": "dueDate", "from": "2026-11-10", "to": "2026-11-20" }
       ]
+    }
+  ]
+}
+```
+
+課題一覧のまとめて操作でコメントを付けたときは、全課題に付けた同じコメントが `comment`（`author`・`body`・`createdAt`）に 1 回だけ入り、課題ごとのコメントの ID と URL が `items[].comment` に入ります。項目を変えずにコメントだけを付けた課題も `items` に入り、`changes` は空の配列です。この出来事は、「コメント」だけを選んだ Webhook にも送ります。
+
+```json
+{
+  "event": "issues_bulk_updated",
+  "comment": {
+    "author": { "id": "...", "name": "山田" },
+    "body": "v1.2 でリリースしました",
+    "createdAt": "2026-11-30T05:00:00.000Z"
+  },
+  "items": [
+    {
+      "issue": { "key": "PROJ-12", "...": "..." },
+      "changes": [{ "field": "status", "from": "処理中", "to": "完了" }],
+      "comment": { "id": "...", "url": "https://.../projects/PROJ/issues/12#comment-..." }
     }
   ]
 }

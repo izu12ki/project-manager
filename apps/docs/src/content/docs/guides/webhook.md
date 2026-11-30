@@ -19,15 +19,15 @@ description: 課題の動きを外部の URL に JSON で送る
 
 ## 送る出来事
 
-| `event`               | いつ                                                                                | 選択                                                         | Backlog の種類           |
-| --------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------ |
-| `issue_created`       | 課題の起票（画面・API の 1 件ずつの起票）                                           | 起票                                                         | 1（課題の追加）          |
-| `issue_updated`       | 課題の保存で何かが変わったとき、カンバンでステータスが変わったとき                  | 更新                                                         | 2（課題の更新）          |
-| `issue_commented`     | コメントの投稿（画面・API）                                                         | コメント                                                     | 3（課題にコメント）      |
-| `issue_deleted`       | 課題の削除                                                                          | 削除                                                         | 4（課題の削除）          |
-| `issues_bulk_created` | 一括起票の API。1 回の呼び出しで 1 通                                               | 起票                                                         | なし                     |
+| `event` | いつ | 選択 | Backlog の種類 |
+|---|---|---|---|
+| `issue_created` | 課題の起票（画面・API の 1 件ずつの起票） | 起票 | 1（課題の追加） |
+| `issue_updated` | 課題の保存で何かが変わったとき、カンバンでステータスが変わったとき | 更新 | 2（課題の更新） |
+| `issue_commented` | コメントの投稿（画面・API） | コメント | 3（課題にコメント） |
+| `issue_deleted` | 課題の削除 | 削除 | 4（課題の削除） |
+| `issues_bulk_created` | 一括起票の API。1 回の呼び出しで 1 通 | 起票 | なし |
 | `issues_bulk_updated` | 一括更新の API（1 回の呼び出しで 1 通）、課題一覧のまとめて操作（25 件ごとに 1 通） | 更新（まとめて操作でコメントを付けたときは、更新かコメント） | 14（課題をまとめて更新） |
-| `ping`                | テスト送信                                                                          | （常に送る）                                                 | なし                     |
+| `ping` | テスト送信 | （常に送る） | なし |
 
 次の操作では送りません。
 
@@ -49,11 +49,7 @@ description: 課題の動きを外部の URL に JSON で送る
   "event": "issue_updated",
   "id": "019abc12-3456-7def-8901-23456789abcd",
   "createdAt": "2026-11-29T05:00:00.000Z",
-  "project": {
-    "key": "PROJ",
-    "name": "顧客ポータル",
-    "url": "https://.../projects/PROJ"
-  },
+  "project": { "key": "PROJ", "name": "顧客ポータル", "url": "https://.../projects/PROJ" },
   "actor": { "id": "u1", "name": "佐藤" },
   "issue": {
     "key": "PROJ-12",
@@ -67,8 +63,6 @@ description: 課題の動きを外部の URL に JSON で送る
     "parentNumber": null,
     "startDate": "2026-11-01",
     "dueDate": "2026-11-10",
-    "estimatedHours": 3,
-    "actualHours": null,
     "categoryIds": [],
     "milestoneId": null,
     "url": "https://.../projects/PROJ/issues/12",
@@ -81,7 +75,7 @@ description: 課題の動きを外部の URL に JSON で送る
 
 - `id` は出来事ごとの ID です。同じ出来事を複数の Webhook に送るときは同じ値になります。受け取った側で、同じ出来事を 2 回処理しないために使えます。
 - `actor` は操作した人です。
-- `changes`（更新だけ）は、課題の変更履歴と同じものです。`field` は `title`・`description`・`type`・`status`・`resolution`・`priority`・`assignee`・`parent`・`category`・`milestone`・`startDate`・`dueDate`・`estimatedHours`・`actualHours` のどれかで、`from` と `to` は画面に出る名前（ステータス名・担当者名など。予定・実績時間は `2.5 時間` の形）です。本文（`description`）は変更の前後の全文です。
+- `changes`（更新だけ）は、課題の変更履歴と同じものです。`field` は `title`・`description`・`type`・`status`・`resolution`・`priority`・`assignee`・`parent`・`category`・`milestone`・`startDate`・`dueDate` のどれかで、`from` と `to` は画面に出る名前（ステータス名・担当者名など）です。本文（`description`）は変更の前後の全文です。
 - 課題の削除（`issue_deleted`）でも、`issue` には削除した時点の内容が入ります。
 
 コメント（`issue_commented`）では、`issue` に加えて `comment` が入ります。
@@ -130,10 +124,7 @@ description: 課題の動きを外部の URL に JSON で送る
     {
       "issue": { "key": "PROJ-12", "...": "..." },
       "changes": [{ "field": "status", "from": "処理中", "to": "完了" }],
-      "comment": {
-        "id": "...",
-        "url": "https://.../projects/PROJ/issues/12#comment-..."
-      }
+      "comment": { "id": "...", "url": "https://.../projects/PROJ/issues/12#comment-..." }
     }
   ]
 }
@@ -143,12 +134,12 @@ description: 課題の動きを外部の URL に JSON で送る
 
 ## ヘッダ
 
-| ヘッダ               | 内容                                                                 |
-| -------------------- | -------------------------------------------------------------------- |
-| `X-PM-Event`         | 出来事（`issue_updated` など）                                       |
-| `X-PM-Delivery`      | 本文の `id` と同じ                                                   |
+| ヘッダ | 内容 |
+|---|---|
+| `X-PM-Event` | 出来事（`issue_updated` など） |
+| `X-PM-Delivery` | 本文の `id` と同じ |
 | `X-PM-Signature-256` | `sha256=` に続けて、本文の HMAC-SHA256（鍵はシークレット）を 16 進で |
-| `User-Agent`         | `project-manager-webhook`                                            |
+| `User-Agent` | `project-manager-webhook` |
 
 ## 署名を確かめる
 
@@ -157,15 +148,14 @@ Webhook ごとにシークレットがあります。プロジェクト設定の
 受け口では、受け取った本文（JSON として解釈する前の文字列）をシークレットで HMAC-SHA256 し、`X-PM-Signature-256` と比べます。Node.js の例:
 
 ```js
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /** rawBody: 受け取った本文の文字列そのもの */
 function verify(rawBody, signature, secret) {
-  const expected =
-    "sha256=" + createHmac("sha256", secret).update(rawBody).digest("hex");
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signature ?? "");
-  return a.length === b.length && timingSafeEqual(a, b);
+	const expected = 'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex');
+	const a = Buffer.from(expected);
+	const b = Buffer.from(signature ?? '');
+	return a.length === b.length && timingSafeEqual(a, b);
 }
 ```
 
@@ -175,10 +165,10 @@ Google Apps Script のウェブアプリ（`doPost`）はヘッダを読めな�
 
 ```js
 function doPost(e) {
-  const token = PropertiesService.getScriptProperties().getProperty("TOKEN");
-  if (e.parameter.token !== token) return;
-  const body = JSON.parse(e.postData.contents);
-  // body.event・body.issue などを使う
+	const token = PropertiesService.getScriptProperties().getProperty('TOKEN');
+	if (e.parameter.token !== token) return;
+	const body = JSON.parse(e.postData.contents);
+	// body.event・body.issue などを使う
 }
 ```
 

@@ -15,7 +15,8 @@ export const load: LayoutServerLoad = async ({ locals, params }) => {
 			isAdmin: ctx.actor.role === 'admin',
 			canCreateIssue: can(ctx.actor, 'issue:create'),
 			canChangeStatus: can(ctx.actor, 'issue:changeStatus'),
-			canExport: can(ctx.actor, 'issue:export')
+			canExport: can(ctx.actor, 'issue:export'),
+			canBulkEdit: can(ctx.actor, 'issue:edit')
 		};
 	});
 };

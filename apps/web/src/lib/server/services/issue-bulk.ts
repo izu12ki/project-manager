@@ -2,7 +2,7 @@
 // DB への問い合わせ回数は件数によらず一定にする（Workers のサブリクエスト数の上限があるため）。
 import { and, eq, sql } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
-import { BULK_EDIT_CHUNK } from '#lib/issue-bulk-edit.ts';
+import { BULK_EDIT_CHUNK, type BulkEditChunkResult } from '#lib/issue-bulk-edit.ts';
 import type { IssueChangeItem } from '#lib/labels.ts';
 import { inList } from '../db/limits';
 import { generateNKeysBetween } from 'fractional-indexing';
@@ -303,7 +303,7 @@ const BulkEditInput = v.object({
 });
 
 /** 画面のまとめて操作の 1 回分の結果。done は書けた（すでに同じ値だった課題も含む）課題の番号 */
-export type BulkEditResult = { done: number[]; skipped: { number: number; message: string }[] };
+export type BulkEditResult = BulkEditChunkResult;
 
 /**
  * 課題一覧のまとめて操作（ブラウザが BULK_EDIT_CHUNK 件ずつ呼ぶ）。同じ変更とコメントを番号の課題に当てる。

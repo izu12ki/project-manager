@@ -1,17 +1,84 @@
 import { describe, expect, it } from 'vitest';
-import { runBulkEdit, selectionScope, type BulkEditChunkResult } from './issue-bulk-edit';
+import {
+	nextPhase,
+	pickAllInto,
+	runBulkEdit,
+	selectionScope,
+	type BulkEditChunkResult
+} from './issue-bulk-edit';
 
 const range = (from: number, to: number) =>
 	Array.from({ length: to - from + 1 }, (_, i) => from + i);
 const ok = async (chunk: number[]): Promise<BulkEditChunkResult> => ({ done: chunk, skipped: [] });
+const at = (path: string, search: string) => ({ pathname: path, search });
 
 describe('selectionScope', () => {
 	it('selectionScope はページと並び順を無視する', () => {
-		expect(selectionScope('?status=all&page=2&sort=due&order=asc')).toBe(
-			selectionScope('?status=all')
+		expect(selectionScope(at('/projects/A', '?status=all&page=2&sort=due&order=asc'))).toBe(
+			selectionScope(at('/projects/A', '?status=all'))
 		);
-		expect(selectionScope('?b=1&a=2')).toBe(selectionScope('?a=2&b=1'));
-		expect(selectionScope('?status=all')).not.toBe(selectionScope('?status=all&q=x'));
+		expect(selectionScope(at('/projects/A', '?b=1&a=2'))).toBe(
+			selectionScope(at('/projects/A', '?a=2&b=1'))
+		);
+		expect(selectionScope(at('/projects/A', '?status=all'))).not.toBe(
+			selectionScope(at('/projects/A', '?status=all&q=x'))
+		);
+	});
+
+	it('別のプロジェクトに移ったら範囲が変わる（番号はプロジェクトごと）', () => {
+		expect(selectionScope(at('/projects/A', ''))).not.toBe(selectionScope(at('/projects/B', '')));
+	});
+});
+
+describe('pickAllInto', () => {
+	it('番号を取っている間に範囲が変わったら、選択を変えない', async () => {
+		const selected = new Set([7]);
+		let scope = 'a';
+		await pickAllInto(
+			selected,
+			async () => {
+				scope = 'b';
+				return [1, 2, 3];
+			},
+			() => scope
+		);
+		expect([...selected]).toEqual([7]);
+	});
+
+	it('範囲が同じなら、取った番号で置き換える', async () => {
+		const selected = new Set([7]);
+		await pickAllInto(
+			selected,
+			async () => [1, 2, 3],
+			() => 'a'
+		);
+		expect([...selected]).toEqual([1, 2, 3]);
+	});
+});
+
+describe('nextPhase', () => {
+	const outcome = (o: Partial<Parameters<typeof nextPhase>[0]>) => ({
+		done: [],
+		skipped: [],
+		remaining: [],
+		...o
+	});
+	it('最後まで送れたら finished', () => {
+		expect(nextPhase(outcome({ done: [1] }), 1)).toBe('finished');
+	});
+	it('1 件も書く前にサーバーが入力を断ったら（4xx）、入力に戻す（何も書かれていない）', () => {
+		const error = { status: 400, body: { message: 'このユーザーは担当者にできません' } };
+		expect(nextPhase(outcome({ remaining: [1, 2], error }), 0)).toBe('edit');
+	});
+	it('通信が切れた・サーバーが落ちたときは、最初の束でも stopped（同じ操作 ID で続きから）', () => {
+		expect(nextPhase(outcome({ remaining: [1, 2], error: new TypeError('fetch failed') }), 0)).toBe(
+			'stopped'
+		);
+		expect(nextPhase(outcome({ remaining: [1, 2], error: { status: 500 } }), 0)).toBe('stopped');
+	});
+	it('途中まで書けて止まったら stopped', () => {
+		expect(nextPhase(outcome({ done: [1], remaining: [2] }), 1)).toBe('stopped');
+		expect(nextPhase(outcome({ remaining: [2], error: { status: 400 } }), 25)).toBe('stopped');
 	});
 });
 

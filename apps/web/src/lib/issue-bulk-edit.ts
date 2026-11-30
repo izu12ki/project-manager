@@ -12,13 +12,46 @@ export const BULK_EDIT_OVER_LIMIT = '500 件を超えています。絞り込ん
 const IGNORED_PARAMS = new Set(['page', 'sort', 'order']);
 
 /**
- * 選択を保つ範囲。URL のクエリから page・sort・order を除き、キーで並べた文字列。これが変わったら（絞り込みを変えたら）
- * 選択を外す（見えていない課題を変えないように）
+ * 選択を保つ範囲。URL のパス（プロジェクト。課題番号はプロジェクトごと）と、クエリから page・sort・order を除いて
+ * キーで並べたもの。これが変わったら（別のプロジェクトに移った・絞り込みを変えた）選択を外す（見えていない課題を変えないように）
  */
-export function selectionScope(search: string): string {
-	const entries = [...new URLSearchParams(search)].filter(([k]) => !IGNORED_PARAMS.has(k));
+export function selectionScope(url: { pathname: string; search: string }): string {
+	const entries = [...new URLSearchParams(url.search)].filter(([k]) => !IGNORED_PARAMS.has(k));
 	entries.sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : x > y ? 1 : 0) : a < b ? -1 : 1));
-	return new URLSearchParams(entries).toString();
+	return `${url.pathname}?${new URLSearchParams(entries)}`;
+}
+
+/**
+ * 「条件に一致するすべて」の番号を取って選択を置き換える。取っている間に範囲（scopeNow）が変わったら
+ * （絞り込みを変えた・別のプロジェクトに移った）、古い条件の番号で埋めないよう何もしない
+ */
+export async function pickAllInto(
+	selected: Set<number>,
+	fetchNumbers: () => Promise<number[]>,
+	scopeNow: () => string
+): Promise<void> {
+	const scope = scopeNow();
+	const numbers = await fetchNumbers();
+	if (scopeNow() !== scope) return;
+	selected.clear();
+	for (const n of numbers) selected.add(n);
+}
+
+/**
+ * 送り終えた（止まった）後のダイアログの状態。doneBefore はこの回より前に書けた数。
+ * 1 件も書く前にサーバーが入力を断った（4xx。何も書いていない）ときだけ入力に戻し、新しい操作としてやり直させる。
+ * 通信が切れた・サーバーが落ちた（応答の status がない・5xx）ときは、書かれたか分からないので stopped にして、
+ * 同じ操作 ID の「続きから」で送り直させる（サーバーはコメントを二重に付けない）
+ */
+export function nextPhase(
+	outcome: BulkEditOutcome,
+	doneBefore: number
+): 'edit' | 'stopped' | 'finished' {
+	if (outcome.remaining.length === 0) return 'finished';
+	const status = (outcome.error as { status?: unknown } | undefined)?.status;
+	const rejected = typeof status === 'number' && status >= 400 && status < 500;
+	const nothingYet = doneBefore + outcome.done.length + outcome.skipped.length === 0;
+	return rejected && nothingYet ? 'edit' : 'stopped';
 }
 
 /** 1 回のリクエストの結果。done は書けた（すでに同じ値だった課題も含む）課題の番号 */

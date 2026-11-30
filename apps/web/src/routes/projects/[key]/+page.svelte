@@ -15,7 +15,12 @@
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import IssueTypeTag from '#lib/components/IssueTypeTag.svelte';
-	import { BULK_EDIT_MAX, BULK_EDIT_OVER_LIMIT, selectionScope } from '#lib/issue-bulk-edit.ts';
+	import {
+		BULK_EDIT_MAX,
+		BULK_EDIT_OVER_LIMIT,
+		pickAllInto,
+		selectionScope
+	} from '#lib/issue-bulk-edit.ts';
 	import { isDefaultListFilters } from '#lib/issue-filters.ts';
 	import Pager from '#lib/components/Pager.svelte';
 	import PriorityPill from '#lib/components/PriorityPill.svelte';
@@ -33,15 +38,20 @@
 	let exporter: IssueExport | undefined = $state();
 	let editor: IssueBulkEdit | undefined = $state();
 
-	// まとめて操作。選んだ課題の番号はページを移っても残し、絞り込み（ページ・並び順以外）が変わったら外す
+	// まとめて操作。選んだ課題の番号はページを移っても残し、絞り込み（ページ・並び順以外）が変わったら外す。
+	// 別のプロジェクトに移ったとき（同じ画面の部品が使い回される）は、まとめて操作もやめる
 	let bulkMode = $state(false);
 	const selected = new SvelteSet<number>();
-	let scope = selectionScope(page.url.search);
-	afterNavigate(({ to }) => {
-		const next = selectionScope(to?.url.search ?? '');
+	let scope = selectionScope(page.url);
+	afterNavigate(({ from, to }) => {
+		if (!to) return;
+		if (from && from.url.pathname !== to.url.pathname) bulkMode = false;
+		const next = selectionScope(to.url);
 		if (next !== scope) {
 			scope = next;
 			selected.clear();
+			pickError = '';
+			editor?.discard();
 		}
 	});
 	let pickingAll = $state(false);
@@ -60,10 +70,15 @@
 	async function pickAll() {
 		pickingAll = true;
 		pickError = '';
+		const key = data.project.key;
+		const search = page.url.search;
 		try {
-			const { numbers } = await bulkEditNumbers({ key: data.project.key, search: page.url.search });
-			selected.clear();
-			for (const n of numbers) selected.add(n);
+			// 取っている間に絞り込みを変えたら、古い条件の番号で埋めない
+			await pickAllInto(
+				selected,
+				async () => (await bulkEditNumbers({ key, search })).numbers,
+				() => scope
+			);
 		} catch (err) {
 			const { status, body } = (err ?? {}) as { status?: number; body?: { message?: string } };
 			pickError =
@@ -75,6 +90,7 @@
 		}
 	}
 	const endBulk = () => {
+		editor?.discard();
 		bulkMode = false;
 		selected.clear();
 		pickError = '';

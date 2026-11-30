@@ -3,7 +3,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
-	import { runBulkEdit, type BulkEditChunkResult } from '#lib/issue-bulk-edit.ts';
+	import { nextPhase, runBulkEdit, type BulkEditChunkResult } from '#lib/issue-bulk-edit.ts';
 	import {
 		PRIORITIES,
 		PRIORITY_LABEL,
@@ -99,7 +99,15 @@
 	);
 	const editable = $derived(phase === 'edit');
 
+	/**
+	 * 選んだ課題の編集を始める。前の操作が途中で止まっていれば（stopped）、新しく始めずにその続きを出す
+	 * （同じ操作 ID の「続きから」で送り直さないと、書かれたか分からない分にコメントが二重に付く）
+	 */
 	export function open(numbers: number[]) {
+		if (phase === 'stopped') {
+			dialog?.showModal();
+			return;
+		}
 		pending = numbers;
 		total = numbers.length;
 		typeId = status = resolution = priority = milestoneId = KEEP;
@@ -125,7 +133,13 @@
 			: '変更できませんでした。もう一度お試しください';
 	};
 
+	/** 止まった操作をやめる（まとめて操作を終えたとき・選択の範囲が変わったとき。一覧が呼ぶ） */
+	export function discard() {
+		if (phase === 'stopped') phase = 'edit';
+	}
+
 	async function run() {
+		const before = done + skipped.length;
 		// 最初の送信で操作 ID と送る中身を決め、「続きから」でも同じものを送る
 		if (!sent) {
 			opId = crypto.randomUUID();
@@ -158,16 +172,13 @@
 		skipped = [...skipped, ...outcome.skipped];
 		pending = outcome.remaining;
 		if (outcome.done.length > 0) onWritten(outcome.done);
-		if (outcome.error && done === 0 && skipped.length === 0) {
-			// 1 件も書く前に失敗した（全件で同じになるエラーなど）。入力を直してやり直せるように戻す
-			message = failure(outcome.error);
-			phase = 'edit';
+		if (outcome.error) message = failure(outcome.error);
+		phase = nextPhase(outcome, before);
+		if (phase === 'edit') {
+			// 1 件も書く前にサーバーが断った（全件で同じになるエラーなど。何も書いていない）。入力を直して、新しい操作としてやり直せる
 			sent = null;
-			pending = [...outcome.remaining];
 			return;
 		}
-		if (outcome.error) message = failure(outcome.error);
-		phase = pending.length > 0 ? 'stopped' : 'finished';
 		await invalidateAll();
 	}
 </script>
@@ -356,7 +367,9 @@
 				変更する
 			</button>
 		{:else if phase === 'stopped'}
-			<button type="button" class="btn btn-outline" onclick={() => dialog?.close()}>閉じる</button>
+			<button type="button" class="btn btn-outline" onclick={() => (phase = 'finished')}>
+				ここでやめる
+			</button>
 			<button type="button" class="btn btn-primary" onclick={run}>続きから</button>
 		{:else}
 			<button type="button" class="btn btn-primary" onclick={() => dialog?.close()}>閉じる</button>

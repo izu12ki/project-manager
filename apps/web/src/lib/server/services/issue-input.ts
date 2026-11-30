@@ -23,6 +23,7 @@ import { category, comment, issue, issueType, milestone, user } from '../db/sche
 import { AppError } from '../errors';
 import type { IssueEvent } from '../notifications';
 import { DateOrEmptySchema as DateOrEmpty, emptyToNull, parse } from '../validation';
+import { webhooksQuery } from '../webhooks/query';
 import { issueRowRead } from './issue-detail';
 import {
 	categoriesQuery,
@@ -321,6 +322,65 @@ export async function loadUpdateRows(ctx: AppContext, key: string, number: numbe
 	};
 }
 
+/** 番号の課題（プロジェクトで絞る。(project_id, number) の索引で引き、プロジェクトの全課題は読まない） */
+export function bulkEditIssuesQuery(db: DB, key: string, numbers: number[]) {
+	return db
+		.select()
+		.from(issue)
+		.where(and(ofProject(db, key)(issue.projectId), inList(issue.number, numbers)));
+}
+
+/** 番号の課題にコメントした人（課題ごと） */
+export function bulkEditCommentersQuery(db: DB, key: string, numbers: number[]) {
+	const ids = db
+		.select({ id: issue.id })
+		.from(issue)
+		.where(and(ofProject(db, key)(issue.projectId), inList(issue.number, numbers)));
+	return db
+		.selectDistinct({ issueId: comment.issueId, id: comment.authorId })
+		.from(comment)
+		.where(inList(comment.issueId, ids));
+}
+
+/**
+ * 画面のまとめて操作（1 回 25 件ほど）に要る行を 1 往復で読む。fields の課題は空（親課題は変えないので要らない。
+ * プロジェクトの全課題は読まない）。rows は番号の課題（削除済みも含む。無い番号は入らない）。
+ * tail は opts.status の列の末尾の位置、existingCommentIds は opts.commentIds のうちすでにあるコメント（送り直しの判定）。
+ * プロジェクトが見つからない・参加していなければ not_found
+ */
+export async function loadBulkEditRows(
+	ctx: AppContext,
+	key: string,
+	numbers: number[],
+	opts: { status?: string; commentIds?: string[] }
+) {
+	const { db } = ctx;
+	const commentIds = opts.commentIds ?? [];
+	const rows = await readNamed(ctx, {
+		...fieldReads(ctx, key),
+		issues: bulkEditIssuesQuery(db, key, numbers),
+		// Webhook の送り先。dispatchWebhooks に渡して、送るときに読み直さない
+		hooks: webhooksQuery(db, ofProject(db, key)),
+		// 通知の受け取り手（コメントした人）。notifyBulk に渡して、書き込みの後に読み直さない
+		commenters: bulkEditCommentersQuery(db, key, numbers),
+		tail: opts.status === undefined ? null : tailRead(db, { key, status: opts.status }),
+		comments:
+			commentIds.length === 0
+				? null
+				: db.select({ id: comment.id }).from(comment).where(inList(comment.id, commentIds))
+	});
+	const project = checkProjectAccess(ctx, rows.access);
+	return {
+		project,
+		fields: toFieldSets(rows, [], new Set()),
+		rows: rows.issues,
+		tail: rows.tail?.[0]?.max ?? null,
+		existingCommentIds: new Set((rows.comments ?? []).map((c) => c.id)),
+		commenters: rows.commenters,
+		hooks: rows.hooks
+	};
+}
+
 const TitleSchema = v.pipe(
 	v.string(),
 	v.trim(),
@@ -583,6 +643,51 @@ export function preparePatch(
 		patch.assigneeIds = ids;
 	}
 	return patch;
+}
+
+/** 画面のまとめて操作で変えられる項目（件名・本文・親課題は変えない）。ほかのキーは 400 */
+const BulkChangesInput = v.strictObject(
+	{
+		typeId: v.optional(v.string()),
+		status: v.optional(StatusSchema),
+		resolution: v.optional(ResolutionOrEmpty),
+		priority: v.optional(v.picklist(PRIORITIES)),
+		assigneeIds: v.optional(AssigneeIdsSchema),
+		categoryIds: v.optional(CategoryIdsSchema),
+		milestoneId: v.optional(v.string()),
+		startDate: v.optional(DateOrEmpty),
+		dueDate: v.optional(DateOrEmpty)
+	},
+	'変えられない項目が含まれています'
+);
+
+export type BulkChanges = v.InferOutput<typeof BulkChangesInput>;
+
+/**
+ * まとめて操作の変更の、全件で同じになる検証と権限（課題の値によらないもの）。ここで投げたら何も書かない。
+ * 課題ごとの検証（日付の前後など）は課題ごとに preparePatch で行う
+ */
+export function prepareBulkChanges(actor: Actor, fields: FieldSets, input: unknown): BulkChanges {
+	const data = parse(BulkChangesInput, input);
+	const { status, assigneeIds, ...rest } = data;
+	if (Object.values(rest).some((x) => x !== undefined)) authorize(actor, 'issue:edit');
+	if (status !== undefined) {
+		authorize(actor, 'issue:changeStatus');
+		assertStatusIn(fields, status);
+	}
+	if (assigneeIds !== undefined) {
+		authorize(actor, 'issue:assign');
+		assertAssignableIn(fields, assigneeIds);
+	}
+	const typeId = emptyToNull(data.typeId);
+	if (typeId) assertTypeIn(fields, typeId);
+	if (data.categoryIds) assertCategoriesIn(fields, data.categoryIds);
+	const milestoneId = emptyToNull(data.milestoneId);
+	if (milestoneId) assertMilestoneIn(fields, milestoneId);
+	const startDate = emptyToNull(data.startDate);
+	const dueDate = emptyToNull(data.dueDate);
+	if (startDate !== undefined && dueDate !== undefined) assertDateRange(startDate, dueDate);
+	return data;
 }
 
 /**

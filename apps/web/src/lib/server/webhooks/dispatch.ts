@@ -8,10 +8,11 @@ import { apiUser } from '../api';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
-import { issue, webhook } from '../db/schema';
+import { issue, type WebhookEventKind } from '../db/schema';
 import { apiIssue, projectUrl } from '../services/api-views';
 import { issueListQuery, selectIssueList, toIssueListItems } from '../services/issues';
 import { eventKindOf, withoutDescriptionText, type WebhookBody } from './payload';
+import { webhooksQuery, type WebhookTarget } from './query';
 import { deliver, recordResult } from './send';
 
 export type WebhookTrigger =
@@ -24,22 +25,18 @@ export type WebhookTrigger =
 	  }
 	| { kind: 'issue_deleted'; number: number }
 	| { kind: 'issues_bulk_created'; issueIds: string[] }
-	| { kind: 'issues_bulk_updated'; items: { issueId: string; changes: IssueChangeItem[] }[] };
+	| {
+			kind: 'issues_bulk_updated';
+			items: { issueId: string; changes: IssueChangeItem[]; commentId?: string }[];
+			/** 画面のまとめて操作で全課題に付けたコメント（付けたときだけ） */
+			comment?: { body: string; createdAt: Date };
+	  };
 
 type WebhookProject = { id: string; key: string; name: string };
 
 /** プロジェクトの webhook（送信に要る列）。batch にも入れられる */
 export function projectWebhooksQuery(db: DB, projectId: string) {
-	return db
-		.select({
-			id: webhook.id,
-			url: webhook.url,
-			secret: webhook.secret,
-			events: webhook.events,
-			lastError: webhook.lastError
-		})
-		.from(webhook)
-		.where(eq(webhook.projectId, projectId));
+	return webhooksQuery(db, (col) => eq(col, projectId));
 }
 
 /** 共通の項目（出来事ごとの ID・日時・プロジェクト・操作した人） */
@@ -54,7 +51,7 @@ export function bodyBase(ctx: AppContext, project: WebhookProject) {
 
 type SingleTrigger = Extract<WebhookTrigger, { number: number }>;
 type BulkTrigger = Exclude<WebhookTrigger, SingleTrigger>;
-type Hook = Awaited<ReturnType<typeof projectWebhooksQuery>>[number];
+type Hook = WebhookTarget;
 
 /** 1 件の課題を API の課題詳細と同じ列で（削除した課題も読む）。batch にも入れられる */
 function issueDetailQuery(db: DB, projectId: string, number: number) {
@@ -113,14 +110,37 @@ async function bulkBody(
 		api: apiIssue(ctx, project.key, r)
 	}));
 	if (trigger.kind === 'issues_bulk_created') return { ...head, issues: issues.map((i) => i.api) };
-	const changesOf = new Map(trigger.items.map((it) => [it.issueId, it.changes]));
+	const itemOf = new Map(trigger.items.map((it) => [it.issueId, it]));
+	const items = issues.map((i) => {
+		const it = itemOf.get(i.id);
+		const commentId = it?.commentId;
+		return {
+			issue: i.api,
+			changes: withoutDescriptionText(it?.changes ?? []),
+			...(commentId ? { comment: { id: commentId, url: `${i.api.url}#comment-${commentId}` } } : {})
+		};
+	});
+	if (!trigger.comment) return { ...head, items };
 	return {
 		...head,
-		items: issues.map((i) => ({
-			issue: i.api,
-			changes: withoutDescriptionText(changesOf.get(i.id) ?? [])
-		}))
+		comment: {
+			author: apiUser(ctx.actor),
+			body: trigger.comment.body,
+			createdAt: trigger.comment.createdAt.toISOString()
+		},
+		items
 	};
+}
+
+/**
+ * 出来事を送る webhook の選択（webhook.events）。null は選択に関係なく送る（テスト送信）。
+ * コメント付きの一括更新は「更新」か「コメント」のどちらかを選んだ webhook に送る
+ * （コメントだけを選んだ連携にも、画面でまとめて付けたコメントが届くように）
+ */
+function eventKindsOf(trigger: WebhookTrigger): WebhookEventKind[] | null {
+	const kind = eventKindOf(trigger.kind);
+	if (kind === null) return null;
+	return trigger.kind === 'issues_bulk_updated' && trigger.comment ? [kind, 'commented'] : [kind];
 }
 
 /** 本文を 1 回だけ文字列にして、webhook ごとに署名して送る */
@@ -135,9 +155,15 @@ async function send(ctx: AppContext, hooks: Hook[], body: WebhookBody) {
 	);
 }
 
-async function run(ctx: AppContext, project: WebhookProject, trigger: WebhookTrigger) {
-	const kind = eventKindOf(trigger.kind);
-	const selected = (hooks: Hook[]) => hooks.filter((h) => kind === null || h.events.includes(kind));
+async function run(
+	ctx: AppContext,
+	project: WebhookProject,
+	trigger: WebhookTrigger,
+	preloaded?: Hook[]
+) {
+	const kinds = eventKindsOf(trigger);
+	const selected = (hooks: Hook[]) =>
+		hooks.filter((h) => kinds === null || kinds.some((k) => h.events.includes(k)));
 	if ('number' in trigger) {
 		// 1 件の出来事は、webhook と課題を同じ batch（D1 への 1 往復）で読む。D1 の往復ごとに CPU 時間が
 		// かかるので（本番の計測で、読み直しの 3 往復を含む送信で保存が 8ms → 11〜15ms）、webhook がなくても
@@ -152,19 +178,23 @@ async function run(ctx: AppContext, project: WebhookProject, trigger: WebhookTri
 		return;
 	}
 	// 一括は課題が最大 100 件なので、webhook があるときだけ読む
-	const targets = selected(await projectWebhooksQuery(ctx.db, project.id));
+	const targets = selected(preloaded ?? (await projectWebhooksQuery(ctx.db, project.id)));
 	if (targets.length === 0) return;
 	await send(ctx, targets, await bulkBody(ctx, project, trigger));
 }
 
-/** 書き込みの確定後に呼ぶ。中身はすべて ctx.waitUntil の中で行い、例外を投げない */
+/**
+ * 書き込みの確定後に呼ぶ。中身はすべて ctx.waitUntil の中で行い、例外を投げない。
+ * hooks は呼び出し側が先に読んだ webhook（一括のときだけ使う。画面のまとめて操作は最初の読み取りに入れて往復を減らす）
+ */
 export function dispatchWebhooks(
 	ctx: AppContext,
 	project: WebhookProject,
-	trigger: WebhookTrigger
+	trigger: WebhookTrigger,
+	hooks?: Hook[]
 ): void {
 	ctx.waitUntil(
-		run(ctx, project, trigger).catch((e) => {
+		run(ctx, project, trigger, hooks).catch((e) => {
 			console.error('[webhook] failed', e);
 		})
 	);

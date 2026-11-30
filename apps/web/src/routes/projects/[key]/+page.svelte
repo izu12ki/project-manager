@@ -7,11 +7,20 @@
 		Download,
 		Flag,
 		Inbox,
+		ListChecks,
 		SearchX,
 		Trash2
 	} from '@lucide/svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import IssueTypeTag from '#lib/components/IssueTypeTag.svelte';
+	import {
+		BULK_EDIT_MAX,
+		BULK_EDIT_OVER_LIMIT,
+		pickAllInto,
+		selectionScope
+	} from '#lib/issue-bulk-edit.ts';
 	import { isDefaultListFilters } from '#lib/issue-filters.ts';
 	import Pager from '#lib/components/Pager.svelte';
 	import PriorityPill from '#lib/components/PriorityPill.svelte';
@@ -19,12 +28,73 @@
 	import { nextIssueSort, withIssueSort, type IssueSortKey } from '#lib/issue-sort.ts';
 	import { formatDate, formatDateTime, formatDue, isDueAlert } from '#lib/labels.ts';
 	import { ISSUE_PAGE_SIZE, lastPage, withPage } from '#lib/pagination.ts';
+	import IssueBulkEdit from './IssueBulkEdit.svelte';
 	import IssueExport from './IssueExport.svelte';
 	import IssueFilterBar from './IssueFilterBar.svelte';
+	import { bulkEditNumbers } from './issue-bulk-edit.remote';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 	let exporter: IssueExport | undefined = $state();
+	let editor: IssueBulkEdit | undefined = $state();
+
+	// まとめて操作。選んだ課題の番号はページを移っても残し、絞り込み（ページ・並び順以外）が変わったら外す。
+	// 別のプロジェクトに移ったとき（同じ画面の部品が使い回される）は、まとめて操作もやめる
+	let bulkMode = $state(false);
+	const selected = new SvelteSet<number>();
+	let scope = selectionScope(page.url);
+	afterNavigate(({ from, to }) => {
+		if (!to) return;
+		if (from && from.url.pathname !== to.url.pathname) bulkMode = false;
+		const next = selectionScope(to.url);
+		if (next !== scope) {
+			scope = next;
+			selected.clear();
+			pickError = '';
+			editor?.discard();
+		}
+	});
+	let pickingAll = $state(false);
+	let pickError = $state('');
+	const canBulkEdit = $derived(data.canBulkEdit && !data.project.archivedAt);
+	const pageNumbers = $derived(data.issues.map((i) => i.number));
+	const allOnPage = $derived(pageNumbers.length > 0 && pageNumbers.every((n) => selected.has(n)));
+	const full = $derived(selected.size >= BULK_EDIT_MAX);
+	const toggle = (n: number, on: boolean) => {
+		if (!on) selected.delete(n);
+		else if (!full) selected.add(n);
+	};
+	const togglePage = (on: boolean) => {
+		for (const n of pageNumbers) toggle(n, on);
+	};
+	async function pickAll() {
+		pickingAll = true;
+		pickError = '';
+		const key = data.project.key;
+		const search = page.url.search;
+		try {
+			// 取っている間に絞り込みを変えたら、古い条件の番号で埋めない
+			await pickAllInto(
+				selected,
+				async () => (await bulkEditNumbers({ key, search })).numbers,
+				() => scope
+			);
+		} catch (err) {
+			const { status, body } = (err ?? {}) as { status?: number; body?: { message?: string } };
+			pickError =
+				status === 400 && body?.message
+					? body.message
+					: '課題を選べませんでした。もう一度お試しください';
+		} finally {
+			pickingAll = false;
+		}
+	}
+	const endBulk = () => {
+		editor?.discard();
+		bulkMode = false;
+		selected.clear();
+		pickError = '';
+	};
 	const base = $derived(`/projects/${data.project.key}`);
 	// 既定（完了以外）と違う絞り込みがあるか
 	const filtering = $derived(!isDefaultListFilters(data.filters));
@@ -87,11 +157,19 @@
 {/snippet}
 
 <!-- 絞り込みのフォームの中に置くので type="button"（押してもフォームを送らない） -->
-{#snippet exportButton()}
-	<button type="button" class="btn btn-outline btn-sm" onclick={() => exporter?.open()}>
-		<Download size={14} aria-hidden="true" />
-		CSV 出力
-	</button>
+{#snippet actions()}
+	{#if canBulkEdit && !bulkMode}
+		<button type="button" class="btn btn-outline btn-sm" onclick={() => (bulkMode = true)}>
+			<ListChecks size={14} aria-hidden="true" />
+			まとめて操作
+		</button>
+	{/if}
+	{#if data.canExport}
+		<button type="button" class="btn btn-outline btn-sm" onclick={() => exporter?.open()}>
+			<Download size={14} aria-hidden="true" />
+			CSV 出力
+		</button>
+	{/if}
 {/snippet}
 
 <section class="grid gap-4">
@@ -105,10 +183,24 @@
 		{me}
 		sort={data.sort}
 		{countText}
-		actions={data.canExport && data.total > 0 ? exportButton : undefined}
+		actions={(data.canExport || canBulkEdit) && data.total > 0 ? actions : undefined}
 	/>
 	{#if data.canExport}
 		<IssueExport bind:this={exporter} project={data.project} total={data.total} />
+	{/if}
+	{#if canBulkEdit}
+		<IssueBulkEdit
+			bind:this={editor}
+			projectKey={data.project.key}
+			statuses={data.statuses}
+			issueTypes={data.issueTypes}
+			assignees={data.assignees}
+			categories={data.categories}
+			milestones={data.milestones}
+			onWritten={(numbers) => {
+				for (const n of numbers) selected.delete(n);
+			}}
+		/>
 	{/if}
 
 	{#if data.filters.unscheduled}
@@ -141,16 +233,29 @@
 		<div
 			class="grid-table"
 			style:--key-col={keyColumnWidth}
-			style="--cols: var(--key-col) minmax(240px, 1fr) 120px 80px 128px 128px 76px 76px var(--stamp-col) var(--stamp-col)"
+			style:--pick-col={bulkMode ? '32px' : '0px'}
+			style="--cols: {bulkMode
+				? 'var(--pick-col) '
+				: ''}var(--key-col) minmax(240px, 1fr) 120px 80px 128px 128px 76px 76px var(--stamp-col) var(--stamp-col)"
 		>
 			<!-- 列の幅の合計と行の左右の余白（16px）。キー列が 96px より広がった分だけ、表の最小幅も広げる。
-			     サイドバーを開いた 1440px 幅の画面で、横にスクロールせずに収まる -->
+			     サイドバーを開いた 1440px 幅の画面で、横にスクロールせずに収まる。まとめて操作中はチェックの列の分も広げる -->
 			<div
 				role="table"
 				aria-label="課題一覧"
-				style="min-width: calc(var(--key-col) + 864px + 2 * var(--stamp-col))"
+				style="min-width: calc(var(--pick-col) + var(--key-col) + 864px + 2 * var(--stamp-col))"
 			>
 				<div role="row" class="grid-table-head">
+					{#if bulkMode}
+						<span role="columnheader" class="pick">
+							<input
+								type="checkbox"
+								aria-label="このページの課題をすべて選択"
+								checked={allOnPage}
+								onchange={(e) => togglePage(e.currentTarget.checked)}
+							/>
+						</span>
+					{/if}
 					{@render sortHeader('number', 'キー')}
 					<span role="columnheader">タイトル</span>
 					<span role="columnheader">ステータス</span>
@@ -166,6 +271,17 @@
 				{#each data.issues as i (i.number)}
 					{@const assignees = i.assigneeNames.join('、')}
 					<div role="row" class="issue-row">
+						{#if bulkMode}
+							<span role="cell" class="pick">
+								<input
+									type="checkbox"
+									aria-label={`${data.project.key}-${i.number} を選択`}
+									checked={selected.has(i.number)}
+									disabled={full && !selected.has(i.number)}
+									onchange={(e) => toggle(i.number, e.currentTarget.checked)}
+								/>
+							</span>
+						{/if}
 						<span role="cell" class="key">{data.project.key}-{i.number}</span>
 						<span role="cell" class="main">
 							{#if i.parentNumber !== null}
@@ -206,6 +322,38 @@
 			</div>
 		</div>
 		<Pager current={data.page} {last} href={pageHref} />
+	{/if}
+
+	{#if bulkMode}
+		<div class="bulk-bar" role="region" aria-label="まとめて操作">
+			<span class="tabular-nums">{count(selected.size)} 件を選択中</span>
+			{#if allOnPage && data.total > data.issues.length && selected.size < data.total}
+				{#if data.total > BULK_EDIT_MAX}
+					<span class="text-muted-foreground">{BULK_EDIT_OVER_LIMIT}</span>
+				{:else}
+					<button type="button" class="link" disabled={pickingAll} onclick={pickAll}>
+						条件に一致する {count(data.total)} 件すべてを選ぶ
+					</button>
+				{/if}
+			{:else if full}
+				<span class="text-muted-foreground">{BULK_EDIT_OVER_LIMIT}</span>
+			{/if}
+			{#if selected.size > 0}
+				<button type="button" class="link" onclick={() => selected.clear()}>選択を解除</button>
+			{/if}
+			{#if pickError}<span class="text-destructive" role="alert">{pickError}</span>{/if}
+			<span class="bulk-actions">
+				<button
+					type="button"
+					class="btn btn-primary btn-sm"
+					disabled={selected.size === 0}
+					onclick={() => editor?.open([...selected])}
+				>
+					選択中の課題を編集
+				</button>
+				<button type="button" class="btn btn-outline btn-sm" onclick={endBulk}>終了</button>
+			</span>
+		</div>
 	{/if}
 
 	{#if data.deletedIssues.length > 0}
@@ -250,6 +398,44 @@
 		gap: 12px;
 		min-height: 40px;
 		border-bottom: 1px solid var(--border);
+	}
+	/* まとめて操作のチェック。タイトルのリンクは行全体を覆うので（layout.css の .title::after）、その上に出す */
+	.pick {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+	}
+	.pick input {
+		width: 16px;
+		height: 16px;
+		accent-color: var(--primary);
+	}
+	.bulk-bar {
+		position: sticky;
+		bottom: 12px;
+		z-index: 2;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 16px;
+		padding: 10px 12px 10px 16px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-md);
+		background: var(--card);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+		font-size: 0.875rem;
+	}
+	.bulk-bar .link {
+		cursor: pointer;
+	}
+	.bulk-bar .link:disabled {
+		cursor: progress;
+	}
+	.bulk-actions {
+		display: flex;
+		gap: 8px;
+		margin-left: auto;
 	}
 	/* 登録日・更新日（2026/11/22）の列。文字サイズの設定に合わせて広げる */
 	.grid-table {

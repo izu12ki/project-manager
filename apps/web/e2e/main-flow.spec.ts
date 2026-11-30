@@ -1352,6 +1352,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(viewerPage.getByRole('row', { name: /ログインできない/ })).toBeVisible();
 	await expect(viewerPage.getByRole('link', { name: '新規課題' })).toHaveCount(0);
 	await expect(viewerPage.getByRole('button', { name: 'CSV 出力' })).toHaveCount(0);
+	await expect(viewerPage.getByRole('button', { name: 'まとめて操作' })).toHaveCount(0);
 	await viewerPage.goto('/projects/ACME/issues/1');
 	await expect(viewerPage.getByRole('heading', { name: 'ログインできない' })).toBeVisible();
 	await expect(viewerPage.getByRole('textbox', { name: 'コメントを追加' })).toHaveCount(0);
@@ -1719,6 +1720,13 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	expect((await request.get('/api/v1/me')).status()).toBe(401);
 	// ログイン済みの Cookie セッションでは API を呼べない
 	expect((await page.request.get('/api/v1/me')).status()).toBe(401);
+	// 9b の準備: DEMO に「まとめて」の課題を 30 件（一覧の 2 ページ分）
+	const bulkCreated = await request.post('/api/v1/projects/DEMO/issues/bulk', {
+		headers: bearer,
+		data: { items: Array.from({ length: 30 }, (_, i) => ({ title: `まとめて ${i + 1}` })) }
+	});
+	expect(bulkCreated.status()).toBe(201);
+	const bulkNumbers: number[] = (await bulkCreated.json()).numbers;
 	await request.dispose();
 	const keyList = apiKeyCard.getByRole('list', { name: 'API キー一覧' });
 	await expect(keyList).toContainText('e2e');
@@ -1730,6 +1738,30 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('alertdialog').getByRole('button', { name: '無効化する' }).click();
 	await expect(page.getByText('API キーを無効化しました')).toBeVisible();
 	await expect(keyList).toHaveCount(0);
+
+	// 9b. 課題一覧のまとめて操作: 条件に一致する 30 件（2 ページ）を選び、まとめて完了にしてコメントを付ける
+	await page.goto('/projects/DEMO?status=all&q=まとめて');
+	await page.getByRole('button', { name: 'まとめて操作' }).click();
+	await page.getByRole('checkbox', { name: 'このページの課題をすべて選択' }).check();
+	await expect(page.getByText('25 件を選択中')).toBeVisible();
+	await page.getByRole('button', { name: '条件に一致する 30 件すべてを選ぶ' }).click();
+	await expect(page.getByText('30 件を選択中')).toBeVisible();
+	await page.getByRole('link', { name: '2 ページ目' }).click();
+	await expect(page).toHaveURL(/page=2/);
+	await expect(page.getByText('30 件を選択中')).toBeVisible();
+	await page.getByRole('button', { name: '選択中の課題を編集' }).click();
+	const bulkDialog = page.getByRole('dialog', { name: '30 件の課題を編集' });
+	await bulkDialog.getByLabel('ステータス').selectOption({ label: '完了' });
+	await bulkDialog.getByLabel('完了理由').selectOption({ label: '対応済み' });
+	await bulkDialog.getByLabel('コメント').fill('まとめて完了にしました');
+	await bulkDialog.getByRole('button', { name: '変更する' }).click();
+	await expect(bulkDialog).toContainText('30 件を変更しました');
+	// 右上の × も「閉じる」なので、下のボタンを押す
+	await bulkDialog.getByRole('button', { name: '閉じる', exact: true }).last().click();
+	await expect(page.getByText('30 件を選択中')).toHaveCount(0);
+	await page.goto(`/projects/DEMO/issues/${bulkNumbers[0]}`);
+	await expect(page.getByText('まとめて完了にしました')).toBeVisible();
+	await expect(page.getByLabel('ステータス')).toHaveValue('done');
 	await logout(page);
 	await login(page, 'member@example.com');
 

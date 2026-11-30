@@ -35,6 +35,13 @@ export type WebhookComment = {
 	url: string;
 };
 
+/** 一括更新（画面のまとめて操作）で全課題に付けた同じコメント。課題ごとの ID と URL は items[].comment */
+export type WebhookBulkComment = {
+	author: { id: string; name: string };
+	body: string;
+	createdAt: string;
+};
+
 export type WebhookBody = {
 	event: WebhookEventName;
 	/** 出来事ごとの ID（X-PM-Delivery と同じ）。同じ出来事を複数の webhook に送るときは同じ値 */
@@ -44,9 +51,13 @@ export type WebhookBody = {
 	actor: { id: string; name: string };
 	issue?: ApiIssue & { description: string };
 	changes?: IssueChangeItem[];
-	comment?: WebhookComment;
+	comment?: WebhookComment | WebhookBulkComment;
 	issues?: ApiIssue[];
-	items?: { issue: ApiIssue; changes: IssueChangeItem[] }[];
+	items?: {
+		issue: ApiIssue;
+		changes: IssueChangeItem[];
+		comment?: { id: string; url: string };
+	}[];
 };
 
 /** 一括の本文に本文（description）の全文を入れない。変わったことだけ伝え、全文は API で取ってもらう */

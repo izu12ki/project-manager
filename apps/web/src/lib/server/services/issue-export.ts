@@ -4,6 +4,7 @@
 // 1 ページが大きいので読み直しは少ない（課題 3,000 件で約 6,000 行）
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { ExportComment, ExportIssue } from '#lib/backlog-csv-export.ts';
+import { BULK_EDIT_MAX, BULK_EDIT_OVER_LIMIT } from '#lib/issue-bulk-edit.ts';
 import {
 	EXPORT_COMMENT_PAGE,
 	EXPORT_ID_PAGE,
@@ -43,9 +44,8 @@ export async function listExportIssueIds(
 	}: { offset?: number; max?: number; pageSize?: number } = {}
 ): Promise<{ ids: string[]; more: boolean }> {
 	authorize(ctx.actor, 'issue:export');
-	const q = new URLSearchParams(search);
 	const { db } = ctx;
-	const where = listFilterConds(key, ofProject(db, key), parseListFilters(q, todayJst(), 'page'));
+	const { where, order } = matchingList(ctx, key, search);
 	const limit = Math.max(0, Math.min(pageSize, max - offset));
 	// 続きがあるかを見るために 1 件多く読む
 	const [access, rows] = await ctx.readBatch([
@@ -54,7 +54,7 @@ export async function listExportIssueIds(
 			.select({ id: issue.id })
 			.from(issue)
 			.where(where)
-			.orderBy(...sortOrder(parseIssueSort(q)))
+			.orderBy(...order)
 			.limit(limit + 1)
 			.offset(offset)
 	]);
@@ -62,6 +62,40 @@ export async function listExportIssueIds(
 	const more = rows.length > limit;
 	if (more && offset + limit >= max) throw new AppError('validation', overLimitMessage(max));
 	return { ids: rows.slice(0, limit).map((r) => r.id), more };
+}
+
+/** 課題一覧の URL のクエリ（search）と同じ絞り込み・並び順 */
+function matchingList(ctx: AppContext, key: string, search: string) {
+	const q = new URLSearchParams(search);
+	return {
+		where: listFilterConds(key, ofProject(ctx.db, key), parseListFilters(q, todayJst(), 'page')),
+		order: sortOrder(parseIssueSort(q))
+	};
+}
+
+/**
+ * 課題一覧のまとめて操作の「条件に一致するすべて」。課題一覧と同じ絞り込み・並び順の課題番号を BULK_EDIT_MAX 件まで。
+ * 超えたら validation（絞り込んでもらう）
+ */
+export async function listBulkEditNumbers(
+	ctx: AppContext,
+	key: string,
+	search: string
+): Promise<{ numbers: number[] }> {
+	authorize(ctx.actor, 'issue:edit');
+	const { where, order } = matchingList(ctx, key, search);
+	const [access, rows] = await ctx.readBatch([
+		projectAccessRead(ctx, key),
+		ctx.db
+			.select({ number: issue.number })
+			.from(issue)
+			.where(where)
+			.orderBy(...order)
+			.limit(BULK_EDIT_MAX + 1)
+	]);
+	checkProjectAccess(ctx, access);
+	if (rows.length > BULK_EDIT_MAX) throw new AppError('validation', BULK_EDIT_OVER_LIMIT);
+	return { numbers: rows.map((r) => r.number) };
 }
 
 // 一覧の列に、CSV に要る列を足す（join した表の列と式には別名を付ける。issues.ts の listColumns と同じ理由）

@@ -14,6 +14,7 @@ import '#lib/server/services/issue-detail.ts';
 import '#lib/server/services/issue-list.ts';
 import '#lib/server/services/notifications.ts';
 import { readEnv } from '#lib/server/env.ts';
+import { publicErrorBody } from '#lib/server/errors.ts';
 import { createMailer } from '#lib/server/mailer/index.ts';
 import {
 	createSessionCookieReader,
@@ -165,7 +166,8 @@ const securityHeaders: Handle = async ({ event, resolve }) => {
 
 export const handle = sequence(securityHeaders, app);
 
-export const handleError: HandleServerError = ({ error, event }) => {
+export const handleError: HandleServerError = (input) => {
+	const { error, event } = input;
 	console.error(`[${event.request.method} ${event.url.pathname}]`, error);
-	return { message: 'エラーが発生しました。時間をおいて再度お試しください' };
+	return publicErrorBody(input);
 };

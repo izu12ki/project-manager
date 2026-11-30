@@ -1,16 +1,20 @@
 // 課題の一括起票・一括更新（API 用）。全件を検証してから 1 回の db.batch で書き込み、全件成功か全件失敗にする。
 // DB への問い合わせ回数は件数によらず一定にする（Workers のサブリクエスト数の上限があるため）。
 import { and, eq, sql } from 'drizzle-orm';
+import type { BatchItem } from 'drizzle-orm/batch';
+import { BULK_EDIT_CHUNK } from '#lib/issue-bulk-edit.ts';
 import type { IssueChangeItem } from '#lib/labels.ts';
 import { inList } from '../db/limits';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
+import { authorize } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
-import { issue, issueChange, project } from '../db/schema';
+import { comment, issue, issueChange, project } from '../db/schema';
+import { derivedId } from '../derived-id';
 import { AppError } from '../errors';
-import { notifyBulk } from '../notifications';
+import { notifyBulk, type IssueEvent } from '../notifications';
 import { dispatchWebhooks } from '../webhooks/dispatch';
 import { parse } from '../validation';
 import { linkAttachmentsQuery } from './attachment-links';
@@ -19,12 +23,17 @@ import {
 	categoryIdsValue,
 	createEventsOf,
 	describeChanges,
+	loadBulkEditRows,
 	loadFieldSets,
 	updateEventsOf,
 	withCategoryGuard,
 	loadFormerAssigneeNames,
+	prepareBulkChanges,
 	prepareCreate,
-	preparePatch
+	preparePatch,
+	type FieldSets,
+	type IssuePatch,
+	type IssueRow
 } from './issue-input';
 import { assertWritable, forgetProject, requireProject } from './projects';
 import { clearOwnWatchUnread } from './watch-unread';
@@ -92,6 +101,43 @@ export async function tailPositions(
 		[...counts].map(([s, n]) => [s, generateNKeysBetween(max.get(s) ?? null, null, n)])
 	);
 	return (status) => keys.get(status)!.shift()!;
+}
+
+/** Webhook で送る、課題ごとの変更（編集履歴と同じもの） */
+type HookItem = { issueId: string; changes: IssueChangeItem[] };
+
+/**
+ * 一括の更新の書き込み（課題の更新・編集履歴・本文の添付の紐付け）を組み立てる。patch の position は呼び出し側で振っておく。
+ * 一括 API と画面のまとめて操作の両方から使う
+ */
+function updateStatements(
+	ctx: AppContext,
+	projectId: string,
+	fields: FieldSets,
+	changed: { cur: IssueRow; patch: IssuePatch }[],
+	otherUsers: Map<string, string>
+) {
+	const stmts: BatchItem<'sqlite'>[] = [];
+	const hookItems: HookItem[] = [];
+	for (const { cur, patch } of changed) {
+		stmts.push(
+			ctx.db.update(issue).set(withCategoryGuard(projectId, patch)).where(eq(issue.id, cur.id))
+		);
+		const changes = describeChanges(fields, cur, patch, otherUsers);
+		if (changes.length > 0) {
+			hookItems.push({ issueId: cur.id, changes });
+			stmts.push(
+				ctx.db
+					.insert(issueChange)
+					.values({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes })
+			);
+		}
+		if (patch.description !== undefined) {
+			const link = linkAttachmentsQuery(ctx, { projectId, issueId: cur.id }, patch.description);
+			if (link) stmts.push(link);
+		}
+	}
+	return { stmts, hookItems };
 }
 
 function numberOf(item: unknown): number {
@@ -217,32 +263,10 @@ export async function bulkUpdateIssues(
 		),
 		loadFormerAssigneeNames(ctx.db, fields, changed)
 	]);
-	const stmts = [];
-	/** Webhook で送る、課題ごとの変更（編集履歴と同じもの） */
-	const hookItems: { issueId: string; changes: IssueChangeItem[] }[] = [];
-	for (const { cur, patch } of changed) {
+	for (const { patch } of changed) {
 		if (patch.status !== undefined) patch.position = positionOf(patch.status);
-		stmts.push(
-			ctx.db.update(issue).set(withCategoryGuard(p.id, patch)).where(eq(issue.id, cur.id))
-		);
-		const changes = describeChanges(fields, cur, patch, otherUsers);
-		if (changes.length > 0) {
-			hookItems.push({ issueId: cur.id, changes });
-			stmts.push(
-				ctx.db
-					.insert(issueChange)
-					.values({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes })
-			);
-		}
-		if (patch.description !== undefined) {
-			const link = linkAttachmentsQuery(
-				ctx,
-				{ projectId: p.id, issueId: cur.id },
-				patch.description
-			);
-			if (link) stmts.push(link);
-		}
 	}
+	const { stmts, hookItems } = updateStatements(ctx, p.id, fields, changed, otherUsers);
 	// 自分の更新では、自分のウォッチを未読にしない（トリガーが立てた分を外す）
 	stmts.push(
 		clearOwnWatchUnread(
@@ -262,4 +286,152 @@ export async function bulkUpdateIssues(
 	if (hookItems.length > 0)
 		dispatchWebhooks(ctx, p, { kind: 'issues_bulk_updated', items: hookItems });
 	return { numbers };
+}
+
+const BulkEditInput = v.object({
+	opId: v.pipe(v.string(), v.uuid('操作 ID が正しくありません')),
+	numbers: v.pipe(
+		v.array(v.pipe(v.number(), v.integer(), v.minValue(1)), '課題番号の配列で指定してください'),
+		v.minLength(1, '1 件以上指定してください'),
+		v.maxLength(BULK_EDIT_CHUNK, `1 回に ${BULK_EDIT_CHUNK} 件までです`),
+		v.check((ns) => new Set(ns).size === ns.length, '同じ課題が複数回指定されています')
+	),
+	changes: v.unknown(),
+	comment: v.optional(
+		v.pipe(v.string(), v.trim(), v.maxLength(20_000, 'コメントは20,000文字以内で入力してください'))
+	)
+});
+
+/** 画面のまとめて操作の 1 回分の結果。done は書けた（すでに同じ値だった課題も含む）課題の番号 */
+export type BulkEditResult = { done: number[]; skipped: { number: number; message: string }[] };
+
+/**
+ * 課題一覧のまとめて操作（ブラウザが BULK_EDIT_CHUNK 件ずつ呼ぶ）。同じ変更とコメントを番号の課題に当てる。
+ * 全件で同じになるエラー（権限・担当にできない人など）は投げて何も書かない。課題ごとのエラー（削除済み・日付の前後など）は
+ * その課題だけ飛ばして skipped に入れる。コメントの ID は操作 ID と課題番号から決め、送り直しても二重に付けない。
+ * 通知は操作 ID で受け取る人ごとに 1 件にまとめる。プロジェクトの全課題は読まない
+ */
+export async function bulkEditIssues(
+	ctx: AppContext,
+	key: string,
+	input: unknown
+): Promise<BulkEditResult> {
+	const { opId, numbers, changes, comment: text } = parse(BulkEditInput, input);
+	const body = text || undefined;
+	const rawStatus = (changes as { status?: unknown } | null)?.status;
+	const commentIdOf = new Map<number, string>();
+	if (body) {
+		for (const n of numbers) commentIdOf.set(n, await derivedId('bulk-comment', opId, key, `${n}`));
+	}
+	const {
+		project: p,
+		fields,
+		rows,
+		tail,
+		existingCommentIds
+	} = await loadBulkEditRows(ctx, key, numbers, {
+		status: typeof rawStatus === 'string' && rawStatus !== '' ? rawStatus : undefined,
+		commentIds: [...commentIdOf.values()]
+	});
+	assertWritable(p);
+	const bulk = prepareBulkChanges(ctx.actor, fields, changes);
+	if (body) authorize(ctx.actor, 'comment:create');
+	if (!body && Object.values(bulk).every((x) => x === undefined)) {
+		throw new AppError('validation', '変える項目かコメントを入力してください');
+	}
+
+	const byNumber = new Map(rows.map((r) => [r.number, r]));
+	const skipped: BulkEditResult['skipped'] = [];
+	const targets: { cur: IssueRow; patch: IssuePatch; commentId?: string }[] = [];
+	for (const number of numbers) {
+		const cur = byNumber.get(number);
+		if (!cur) {
+			skipped.push({ number, message: '課題が見つかりません' });
+			continue;
+		}
+		if (cur.deletedAt) {
+			skipped.push({ number, message: '削除されています' });
+			continue;
+		}
+		let patch: IssuePatch;
+		try {
+			patch = preparePatch(ctx.actor, fields, cur, bulk);
+		} catch (e) {
+			if (!(e instanceof AppError) || e.code !== 'validation') throw e;
+			skipped.push({ number, message: e.message });
+			continue;
+		}
+		const id = commentIdOf.get(number);
+		targets.push({ cur, patch, commentId: id && !existingCommentIds.has(id) ? id : undefined });
+	}
+	const done = targets.map((t) => t.cur.number);
+	const changed = targets.filter((t) => Object.keys(t.patch).length > 0);
+	const commented = targets.filter((t) => t.commentId);
+	if (changed.length === 0 && commented.length === 0) return { done, skipped };
+
+	// ステータスを変えた課題は、その列の末尾に番号の順で並べる
+	const moving = changed
+		.filter((t) => t.patch.status !== undefined)
+		.sort((a, b) => a.cur.number - b.cur.number);
+	const positions = generateNKeysBetween(tail, null, moving.length);
+	moving.forEach((t, i) => (t.patch.position = positions[i]));
+	const otherUsers = await loadFormerAssigneeNames(ctx.db, fields, changed);
+	const { stmts, hookItems } = updateStatements(ctx, p.id, fields, changed, otherUsers);
+	const now = new Date();
+	for (const t of commented) {
+		stmts.push(
+			ctx.db
+				.insert(comment)
+				.values({
+					id: t.commentId!,
+					issueId: t.cur.id,
+					authorId: ctx.actor.id,
+					body: body!,
+					createdAt: now
+				})
+				.onConflictDoNothing()
+		);
+		// 項目を変えない課題も、コメントを付けたら更新日時を進める（1 件のコメントと同じ）
+		if (Object.keys(t.patch).length === 0) {
+			stmts.push(ctx.db.update(issue).set({ updatedAt: now }).where(eq(issue.id, t.cur.id)));
+		}
+	}
+	const written = targets.filter((t) => Object.keys(t.patch).length > 0 || t.commentId);
+	// 自分の更新では、自分のウォッチを未読にしない（トリガーが立てた分を外す）
+	stmts.push(
+		clearOwnWatchUnread(
+			ctx,
+			written.map((t) => t.cur.id)
+		)
+	);
+	const [first, ...rest] = stmts;
+	await ctx.db.batch([first, ...rest]);
+
+	await notifyBulk(ctx, {
+		project: p,
+		opId,
+		items: written.map(({ cur, patch, commentId }) => ({
+			issue: { id: cur.id, number: cur.number, title: cur.title },
+			events: [
+				...updateEventsOf(cur, patch),
+				...(commentId ? [{ kind: 'commented', commentId, body: body! } satisfies IssueEvent] : [])
+			]
+		}))
+	});
+	const changesOf = new Map(hookItems.map((h) => [h.issueId, h.changes]));
+	const items = written
+		.filter((t) => changesOf.has(t.cur.id) || t.commentId)
+		.map((t) => ({
+			issueId: t.cur.id,
+			changes: changesOf.get(t.cur.id) ?? [],
+			...(t.commentId ? { commentId: t.commentId } : {})
+		}));
+	if (items.length > 0) {
+		dispatchWebhooks(ctx, p, {
+			kind: 'issues_bulk_updated',
+			items,
+			...(commented.length > 0 ? { comment: { body: body!, createdAt: now } } : {})
+		});
+	}
+	return { done, skipped };
 }

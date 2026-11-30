@@ -173,7 +173,10 @@ const listColumns = {
 	parentId: issue.parentId,
 	categoryIds: issue.categoryIds,
 	milestoneId: issue.milestoneId,
-	reporterId: issue.reporterId
+	reporterId: issue.reporterId,
+	// API の一覧・Webhook・CSV 出力が使う（一覧・カンバン・タイムラインの画面は別の列の組）
+	estimatedHours: issue.estimatedHours,
+	actualHours: issue.actualHours
 };
 
 type IssueListRow = Awaited<ReturnType<typeof issueListQuery>>[number];

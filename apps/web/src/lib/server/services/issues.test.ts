@@ -41,6 +41,7 @@ import {
 	listMilestones
 } from './issue-fields';
 import { categoryIdsValue } from './issue-input';
+import { HOURS_MESSAGE } from '#lib/hours.ts';
 import { listNotifications } from './notifications';
 import { listAssignableUsers, requireProject, setProjectArchived } from './projects';
 
@@ -648,6 +649,48 @@ describe('issues', () => {
 			[{ field: 'category', from: 'A', to: 'A、B' }],
 			[{ field: 'category', from: 'A、B', to: null }]
 		]);
+	});
+
+	describe('予定・実績時間', () => {
+		it("起票と更新で保存し、'' と null で未設定に戻す", async () => {
+			await createIssue(as(member), 'ACME', { title: 'A', estimatedHours: '3', actualHours: 2.5 });
+			expect((await getIssue(as(member), 'ACME', 1)).issue).toMatchObject({
+				estimatedHours: 3,
+				actualHours: 2.5
+			});
+			await updateIssue(as(guest), 'ACME', 1, { estimatedHours: '', actualHours: '0.25' });
+			expect((await getIssue(as(member), 'ACME', 1)).issue).toMatchObject({
+				estimatedHours: null,
+				actualHours: 0.25
+			});
+		});
+
+		it('範囲外・小数 3 桁は validation（項目ごとのエラー）', async () => {
+			await createIssue(as(member), 'ACME', { title: 'A' });
+			await expect(
+				updateIssue(as(member), 'ACME', 1, { estimatedHours: '1.234' })
+			).rejects.toMatchObject({
+				code: 'validation',
+				fields: { estimatedHours: [HOURS_MESSAGE] }
+			});
+			await expect(
+				createIssue(as(member), 'ACME', { title: 'B', actualHours: 10000 })
+			).rejects.toMatchObject({
+				code: 'validation',
+				fields: { actualHours: [HOURS_MESSAGE] }
+			});
+		});
+
+		it("変更履歴は「2.5 時間」の形。同じ値（'2.50' と 2.5）は変更にならない", async () => {
+			await createIssue(as(member), 'ACME', { title: 'A', actualHours: 2.5 });
+			await updateIssue(as(member), 'ACME', 1, { estimatedHours: '3', actualHours: '2.50' });
+			await updateIssue(as(member), 'ACME', 1, { actualHours: '' });
+			const changes = await listIssueChanges(as(member), 'ACME', 1);
+			expect(changes.map((c) => c.changes)).toEqual([
+				[{ field: 'estimatedHours', from: null, to: '3 時間' }],
+				[{ field: 'actualHours', from: '2.5 時間', to: null }]
+			]);
+		});
 	});
 
 	describe('複数担当者', () => {

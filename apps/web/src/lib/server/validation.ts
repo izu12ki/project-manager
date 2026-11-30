@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { HOURS_MESSAGE, parseHours } from '../hours';
 import { NO_PASSWORD_KEY } from '../password-key';
 import { AppError } from './errors';
 
@@ -36,6 +37,17 @@ export const DateOrEmptySchema = v.union(
 		v.pipe(v.string(), v.isoDate(DATE_MESSAGE), v.check(isCalendarDate, DATE_MESSAGE))
 	],
 	DATE_MESSAGE
+);
+
+/**
+ * 予定時間・実績時間。画面のフォームは文字列、API は数で来る。'' は未設定（null）、
+ * 読めない値（範囲外・小数 3 桁以上など）は HOURS_MESSAGE
+ */
+export const HoursOrEmptySchema = v.pipe(
+	v.union([v.string(), v.number()], HOURS_MESSAGE),
+	v.transform((x) => (typeof x === 'number' ? String(x) : x.trim())),
+	v.check((s) => s === '' || parseHours(s) !== null, HOURS_MESSAGE),
+	v.transform((s) => (s === '' ? null : parseHours(s)))
 );
 
 export function emptyToNull(s: string | undefined): string | null | undefined {

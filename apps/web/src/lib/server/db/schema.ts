@@ -4,6 +4,7 @@ import {
 	index,
 	integer,
 	primaryKey,
+	real,
 	sqliteTable,
 	text,
 	uniqueIndex
@@ -299,6 +300,9 @@ export const issue = sqliteTable(
 			.references(() => user.id),
 		startDate: text('start_date'),
 		dueDate: text('due_date'),
+		/** 予定時間・実績時間（時間）。未設定は null */
+		estimatedHours: real('estimated_hours'),
+		actualHours: real('actual_hours'),
 		/** 付いているカテゴリーの category.id（プロジェクトのカテゴリー順）。なしは [] */
 		categoryIds: text('category_ids', { mode: 'json' }).$type<string[]>().notNull().default([]),
 		/**

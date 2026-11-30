@@ -116,6 +116,18 @@ describe('dispatchWebhooks', () => {
 		});
 	});
 
+	it('予定・実績時間の変更も issue_updated。本文の課題に estimatedHours・actualHours', async () => {
+		await seedIssues('新規');
+		await updateIssue(as(member), 'ACME', 1, { estimatedHours: '4' });
+		await flush();
+		expect(posts).toHaveLength(1);
+		expect(posts[0].body).toMatchObject({
+			event: 'issue_updated',
+			issue: { key: 'ACME-1', estimatedHours: 4, actualHours: null },
+			changes: [{ field: 'estimatedHours', from: null, to: '4 時間' }]
+		});
+	});
+
 	it('何も変わらない保存では送らない', async () => {
 		await seedIssues('新規');
 		await updateIssue(as(member), 'ACME', 1, { title: '新規' });

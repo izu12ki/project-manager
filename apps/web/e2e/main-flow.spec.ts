@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -846,6 +847,11 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL(/role=reporter/);
 	await expect(myRow).toBeVisible();
 
+	// 7c. ゲストは課題一覧を CSV に出力できない（メンバー以上）
+	await page.goto('/projects/ACME?status=all');
+	await expect(page.getByRole('row', { name: /ログインできない/ })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'CSV 出力' })).toHaveCount(0);
+
 	// 8. ゲストがコメント（PDF を添付）。テキストの貼り付けは横取りしない
 	// 「Markdown ソースのまま編集」（textarea）でも今までどおり添付・送信できる
 	await page.goto('/projects/ACME/issues/1');
@@ -1251,6 +1257,30 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('マイルストーン').selectOption({ label: 'v1.0（11/30 リリース）' });
 	await expect(page.getByTestId('column-in_progress').getByTestId('card-1')).toBeVisible();
 
+	// 10b. 管理者が課題一覧を CSV に出力する（Backlog の課題 CSV と同じ列。既定は Shift_JIS、UTF-8 は BOM 付き）
+	await page.goto('/projects/ACME?status=all');
+	const exportButton = page.getByRole('button', { name: 'CSV 出力' });
+	const exportDialog = page.getByRole('dialog', { name: 'CSV 出力' });
+	await exportButton.click();
+	await expect(exportDialog).toContainText(/今の絞り込みと並び順の [\d,]+ 件を出力します/);
+	const sjisDownload = page.waitForEvent('download');
+	await exportDialog.getByRole('button', { name: '出力', exact: true }).click();
+	const sjis = await sjisDownload;
+	expect(sjis.suggestedFilename()).toMatch(/^ACME-issues-\d{8}\.csv$/);
+	const sjisText = new TextDecoder('shift_jis').decode(await readFile(await sjis.path()));
+	expect(sjisText.startsWith('"ID","プロジェクトID","プロジェクト名","キーID","キー",')).toBe(true);
+	expect(sjisText).toContain('"コメント1"');
+	expect(sjisText).toContain('"ACME-1"');
+	expect(sjisText).toContain('"ログインできない"');
+	await expect(exportDialog).toBeHidden();
+	await exportButton.click();
+	await exportDialog.getByLabel('UTF-8').check();
+	const utf8Download = page.waitForEvent('download');
+	await exportDialog.getByRole('button', { name: '出力', exact: true }).click();
+	const utf8 = await readFile(await (await utf8Download).path());
+	expect([...utf8.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+	expect(utf8.toString('utf8')).toContain('"ログインできない"');
+
 	// 11. 管理者がカテゴリー名を変更し、マイルストーンを完了にする
 	await page.goto('/projects/ACME/settings');
 	await page.locator('summary', { hasText: 'フロントエンド' }).click();
@@ -1321,6 +1351,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await viewerPage.goto('/projects/ACME');
 	await expect(viewerPage.getByRole('row', { name: /ログインできない/ })).toBeVisible();
 	await expect(viewerPage.getByRole('link', { name: '新規課題' })).toHaveCount(0);
+	await expect(viewerPage.getByRole('button', { name: 'CSV 出力' })).toHaveCount(0);
 	await viewerPage.goto('/projects/ACME/issues/1');
 	await expect(viewerPage.getByRole('heading', { name: 'ログインできない' })).toBeVisible();
 	await expect(viewerPage.getByRole('textbox', { name: 'コメントを追加' })).toHaveCount(0);

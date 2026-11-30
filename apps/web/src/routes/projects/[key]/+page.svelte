@@ -4,6 +4,7 @@
 		ArrowUp,
 		ArrowUpDown,
 		CornerDownRight,
+		Download,
 		Flag,
 		Inbox,
 		SearchX,
@@ -18,10 +19,12 @@
 	import { nextIssueSort, withIssueSort, type IssueSortKey } from '#lib/issue-sort.ts';
 	import { formatDate, formatDateTime, formatDue, isDueAlert } from '#lib/labels.ts';
 	import { ISSUE_PAGE_SIZE, lastPage, withPage } from '#lib/pagination.ts';
+	import IssueExport from './IssueExport.svelte';
 	import IssueFilterBar from './IssueFilterBar.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+	let exporter: IssueExport | undefined = $state();
 	const base = $derived(`/projects/${data.project.key}`);
 	// 既定（完了以外）と違う絞り込みがあるか
 	const filtering = $derived(!isDefaultListFilters(data.filters));
@@ -83,6 +86,14 @@
 	</span>
 {/snippet}
 
+<!-- 絞り込みのフォームの中に置くので type="button"（押してもフォームを送らない） -->
+{#snippet exportButton()}
+	<button type="button" class="btn btn-outline btn-sm" onclick={() => exporter?.open()}>
+		<Download size={14} aria-hidden="true" />
+		CSV 出力
+	</button>
+{/snippet}
+
 <section class="grid gap-4">
 	<IssueFilterBar
 		filters={data.filters}
@@ -94,7 +105,11 @@
 		{me}
 		sort={data.sort}
 		{countText}
+		actions={data.canExport && data.total > 0 ? exportButton : undefined}
 	/>
+	{#if data.canExport}
+		<IssueExport bind:this={exporter} project={data.project} total={data.total} />
+	{/if}
 
 	{#if data.filters.unscheduled}
 		<p class="hint">

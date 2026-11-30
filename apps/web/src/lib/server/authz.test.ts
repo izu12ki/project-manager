@@ -19,6 +19,7 @@ const table: [Action, Parameters<typeof can>[2], boolean, boolean, boolean, bool
 	['issue:changeStatus', { reporterId: 'x' }, true, true, true, false],
 	['issue:assign', {}, true, true, true, false],
 	['issue:delete', {}, true, true, false, false],
+	['issue:export', {}, true, true, false, false],
 	['comment:modify', { authorId: 'x' }, true, false, false, false],
 	['comment:modify', { authorId: 'm' }, true, true, false, false],
 	['comment:modify', { authorId: 'g' }, true, false, true, false],

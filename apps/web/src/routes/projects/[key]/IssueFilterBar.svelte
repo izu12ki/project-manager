@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Search } from '@lucide/svelte';
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import MeFilterButton from '#lib/components/MeFilterButton.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
 	import { detailFilterCount, type DueKind, type ListFilters } from '#lib/issue-filters.ts';
@@ -24,6 +24,8 @@
 		sort: IssueSort;
 		/** 右上に出す件数の文 */
 		countText: string;
+		/** 件数の右に置くもの（CSV 出力のボタン） */
+		actions?: Snippet;
 	}
 	let {
 		filters,
@@ -34,7 +36,8 @@
 		people,
 		me,
 		sort,
-		countText
+		countText,
+		actions
 	}: Props = $props();
 
 	let form: HTMLFormElement;
@@ -166,7 +169,10 @@
 				</label>
 			{/each}
 		</div>
-		<span class="ml-auto text-[0.8125rem] text-muted-foreground tabular-nums">{countText}</span>
+		<div class="ml-auto flex items-center gap-3">
+			<span class="text-[0.8125rem] text-muted-foreground tabular-nums">{countText}</span>
+			{@render actions?.()}
+		</div>
 	</div>
 	<div class="flex flex-wrap items-end gap-3">
 		{#if issueTypes.length > 0}

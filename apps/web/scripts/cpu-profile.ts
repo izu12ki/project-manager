@@ -5,6 +5,7 @@
 //
 // route は `/path`、`GET /path`、`LOGIN`（ログインそのもの）、`SAVE <key>/<番号>`（課題の保存。タイトルを毎回変え、
 // 1 回ごとに番号を 1 つ進める）、`CREATE <key>`（起票。毎回 1 件増える）。--form 'assigneeIds=<id>&...' で SAVE・CREATE に項目を足せる。
+// `CMD <id>/<名前>`（remote command。引数は --arg に JSON で渡す。id はビルドした client の JS の `_e(`<id>/<名前>`)` から読む）。
 // 出力は route ごとの「CPU ms/回・D1 往復・ステータス」。
 // --self / --incl で関数ごとの上位、--save <prefix> で .cpuprofile（Chrome DevTools の Performance で開ける）を書く。
 //
@@ -32,7 +33,8 @@ const { values: opts, positionals: routes } = parseArgs({
 		self: { type: 'boolean', default: false },
 		incl: { type: 'boolean', default: false },
 		save: { type: 'string' },
-		form: { type: 'string', default: '' }
+		form: { type: 'string', default: '' },
+		arg: { type: 'string', default: 'null' }
 	}
 });
 const base = opts.base;
@@ -309,6 +311,20 @@ for (const route of routes) {
 			});
 			const text = await res.text();
 			if (!res.ok || text.includes('"issues"')) throw new Error(`${route}: ${res.status} ${text}`);
+			return (status = res.status);
+		};
+	} else if (method === 'CMD') {
+		// SvelteKit の command の本文（devalue の文字列を URL 向けの base64 にしたもの）
+		const payload = Buffer.from(devalueStringify(JSON.parse(opts.arg))).toString('base64url');
+		request = async () => {
+			const res = await fetch(`${base}/_app/remote/${path}`, {
+				method: 'POST',
+				headers: { cookie, origin: base, 'content-type': 'application/json', ...IDENTITY },
+				body: JSON.stringify({ payload, refreshes: [] })
+			});
+			const text = await res.text();
+			if (!res.ok || !text.includes('"type":"result"'))
+				throw new Error(`${route}: ${res.status} ${text.slice(0, 300)}`);
 			return (status = res.status);
 		};
 	} else if (method === 'CREATE') {

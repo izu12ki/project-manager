@@ -24,5 +24,16 @@ export interface BulkNotifyInput {
 	 * 1 行にまとめ、メール・Slack も 1 通にする。一括 API では付けない（呼ぶたびに別の通知）
 	 */
 	opId?: string;
+	/**
+	 * 呼び出し側がすでに読んだ受け取り手（課題ごとの起票者・書き込み後の担当者・コメントした人と、通知を受け取れる人）。
+	 * あれば notifyBulk は読み直さない（画面のまとめて操作で D1 の往復を減らす）
+	 */
+	preloaded?: {
+		participants: Map<
+			string,
+			{ reporterId: string; assigneeIds: string[]; commenterIds: string[] }
+		>;
+		receiverIds: Set<string>;
+	};
 	items: { issue: NotifyInput['issue']; events: IssueEvent[] }[];
 }

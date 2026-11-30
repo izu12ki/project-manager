@@ -289,31 +289,20 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 	try {
 		const items = input.items.filter((it) => it.events.length > 0);
 		if (items.length === 0) return;
-		const ids = items.map((it) => it.issue.id);
-		const [issues, commenters, receivers] = await Promise.all([
-			ctx.db
-				.select({ id: issue.id, reporterId: issue.reporterId, assigneeIds: issue.assigneeIds })
-				.from(issue)
-				.where(inList(issue.id, ids)),
-			ctx.db
-				.selectDistinct({ issueId: comment.issueId, id: comment.authorId })
-				.from(comment)
-				.where(inList(comment.issueId, ids)),
-			listAssignableUsers(ctx.db, input.project.id)
-		]);
-		const names = new Set(receivers.map((u) => u.id));
-		const byIssue = new Map(issues.map((i) => [i.id, i]));
+		const { participants, receiverIds: names } =
+			input.preloaded ??
+			(await loadBulkParticipants(
+				ctx,
+				input.project.id,
+				items.map((it) => it.issue.id)
+			));
 		const tally = new Map<string, BulkTally>();
 		for (const it of items) {
-			const cur = byIssue.get(it.issue.id);
+			const cur = participants.get(it.issue.id);
 			if (!cur) continue;
 			const planned = planNotifications({
 				actorId: ctx.actor.id,
-				participants: {
-					reporterId: cur.reporterId,
-					assigneeIds: cur.assigneeIds,
-					commenterIds: commenters.filter((c) => c.issueId === cur.id).map((c) => c.id)
-				},
+				participants: cur,
 				changes: it.events.flatMap(toChanges),
 				canReceive: (id) => names.has(id)
 			});
@@ -354,19 +343,48 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 	}
 }
 
+/** 書き込みの後の、課題ごとの受け取り手と、通知を受け取れる人（プロジェクトの担当可能な人） */
+async function loadBulkParticipants(
+	ctx: AppContext,
+	projectId: string,
+	ids: string[]
+): Promise<NonNullable<BulkNotifyInput['preloaded']>> {
+	const [issues, commenters, receivers] = await Promise.all([
+		ctx.db
+			.select({ id: issue.id, reporterId: issue.reporterId, assigneeIds: issue.assigneeIds })
+			.from(issue)
+			.where(inList(issue.id, ids)),
+		ctx.db
+			.selectDistinct({ issueId: comment.issueId, id: comment.authorId })
+			.from(comment)
+			.where(inList(comment.issueId, ids)),
+		listAssignableUsers(ctx.db, projectId)
+	]);
+	return {
+		participants: new Map(
+			issues.map((i) => [
+				i.id,
+				{
+					reporterId: i.reporterId,
+					assigneeIds: i.assigneeIds,
+					commenterIds: commenters.filter((c) => c.issueId === i.id).map((c) => c.id)
+				}
+			])
+		),
+		receiverIds: new Set(receivers.map((u) => u.id))
+	};
+}
+
 /** まとめ通知の理由の強さ（担当 > メンション > その他） */
-const BULK_RANK: Record<BulkType, number> = {
-	bulk_assigned: 3,
-	bulk_mentioned: 2,
-	bulk_updated: 1
-};
 const rankSql = (col: SQL | typeof notification.type) =>
 	sql`(case ${col} when 'bulk_assigned' then 3 when 'bulk_mentioned' then 2 else 1 end)`;
 
 /**
  * 画面のまとめて操作（opId あり）の通知。行の ID を操作と受け取る人から決め、2 回目以降のリクエストでは同じ行に
  * 足す: 強い理由なら型と件数を置き換え、同じ理由なら件数を足し、弱い理由なら変えない（足したら未読に戻す）。
- * メール・Slack は、その人の行を初めて作ったときと、強い理由に上がったときだけ送る
+ * メール・Slack は、その人の行を初めて作ったときと、強い理由に上がったときだけ送る。
+ * どちらだったかは、書いた後の行（returning）が今回の型と件数のままかで分かる（足したなら件数が増え、
+ * 弱い理由なら型が違う）ので、前もって読まない（D1 の往復を減らす）
  */
 async function upsertOperationRows(
 	ctx: AppContext,
@@ -377,16 +395,6 @@ async function upsertOperationRows(
 	const withIds = await Promise.all(
 		rows.map(async (r) => ({ ...r, id: await derivedId('bulk-notification', opId, r.userId) }))
 	);
-	const existing = await ctx.db
-		.select({ id: notification.id, type: notification.type })
-		.from(notification)
-		.where(
-			inList(
-				notification.id,
-				withIds.map((r) => r.id)
-			)
-		);
-	const typeOf = new Map(existing.map((r) => [r.id, r.type as BulkType]));
 	const excluded = sql.raw('excluded.type');
 	const stronger = sql`${rankSql(excluded)} > ${rankSql(notification.type)}`;
 	const same = sql`${rankSql(excluded)} = ${rankSql(notification.type)}`;
@@ -405,11 +413,12 @@ async function upsertOperationRows(
 					readAt: sql`case when ${stronger} or ${same} then null else ${notification.readAt} end`
 				}
 			})
+			.returning({ id: notification.id, type: notification.type, count: notification.count })
 	);
-	await ctx.db.batch([first, ...rest]);
+	const written = new Map((await ctx.db.batch([first, ...rest])).flat().map((r) => [r.id, r]));
 	const fresh = withIds.filter((r) => {
-		const before = typeOf.get(r.id);
-		return before === undefined || BULK_RANK[r.type] > BULK_RANK[before];
+		const after = written.get(r.id);
+		return after?.type === r.type && after.count === r.count;
 	});
 	if (fresh.length > 0) await sendBulkExternal(ctx, project, fresh);
 }

@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import { BULK_EDIT_CHUNK, type BulkEditChunkResult } from '#lib/issue-bulk-edit.ts';
 import type { IssueChangeItem } from '#lib/labels.ts';
-import { inList } from '../db/limits';
+import { inList, insertChunks } from '../db/limits';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
@@ -119,23 +119,44 @@ function updateStatements(
 ) {
 	const stmts: BatchItem<'sqlite'>[] = [];
 	const hookItems: HookItem[] = [];
+	const changeRows: (typeof issueChange.$inferInsert)[] = [];
+	// 同じ変更（position 以外）の課題は 1 つの update にまとめる（画面のまとめて操作ではふつう全件が同じ）。
+	// 文が減るほど、組み立てと D1 に送る分の CPU 時間が減る。position は課題ごとに違うので、id → position の
+	// JSON から引く（変数は 1 個）
+	const groups = new Map<
+		string,
+		{ patch: IssuePatch; ids: string[]; positions: Record<string, string> }
+	>();
 	for (const { cur, patch } of changed) {
-		stmts.push(
-			ctx.db.update(issue).set(withCategoryGuard(projectId, patch)).where(eq(issue.id, cur.id))
-		);
+		const { position, ...rest } = patch;
+		const signature = JSON.stringify(rest);
+		let group = groups.get(signature);
+		if (!group) groups.set(signature, (group = { patch: rest, ids: [], positions: {} }));
+		group.ids.push(cur.id);
+		if (position !== undefined) group.positions[cur.id] = position;
 		const changes = describeChanges(fields, cur, patch, otherUsers);
 		if (changes.length > 0) {
 			hookItems.push({ issueId: cur.id, changes });
-			stmts.push(
-				ctx.db
-					.insert(issueChange)
-					.values({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes })
-			);
+			changeRows.push({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes });
 		}
 		if (patch.description !== undefined) {
 			const link = linkAttachmentsQuery(ctx, { projectId, issueId: cur.id }, patch.description);
 			if (link) stmts.push(link);
 		}
+	}
+	for (const { patch, ids, positions } of groups.values()) {
+		const set = withCategoryGuard(projectId, patch);
+		const positioned =
+			Object.keys(positions).length === 0
+				? set
+				: {
+						...set,
+						position: sql`(select value from json_each(${JSON.stringify(positions)}) where key = ${issue.id})`
+					};
+		stmts.push(ctx.db.update(issue).set(positioned).where(inList(issue.id, ids)));
+	}
+	for (const part of insertChunks(issueChange, changeRows)) {
+		stmts.push(ctx.db.insert(issueChange).values(part));
 	}
 	return { stmts, hookItems };
 }
@@ -328,7 +349,9 @@ export async function bulkEditIssues(
 		fields,
 		rows,
 		tail,
-		existingCommentIds
+		existingCommentIds,
+		commenters,
+		hooks
 	} = await loadBulkEditRows(ctx, key, numbers, {
 		status: typeof rawStatus === 'string' && rawStatus !== '' ? rawStatus : undefined,
 		commentIds: [...commentIdOf.values()]
@@ -378,23 +401,21 @@ export async function bulkEditIssues(
 	const otherUsers = await loadFormerAssigneeNames(ctx.db, fields, changed);
 	const { stmts, hookItems } = updateStatements(ctx, p.id, fields, changed, otherUsers);
 	const now = new Date();
-	for (const t of commented) {
-		stmts.push(
-			ctx.db
-				.insert(comment)
-				.values({
-					id: t.commentId!,
-					issueId: t.cur.id,
-					authorId: ctx.actor.id,
-					body: body!,
-					createdAt: now
-				})
-				.onConflictDoNothing()
-		);
-		// 項目を変えない課題も、コメントを付けたら更新日時を進める（1 件のコメントと同じ）
-		if (Object.keys(t.patch).length === 0) {
-			stmts.push(ctx.db.update(issue).set({ updatedAt: now }).where(eq(issue.id, t.cur.id)));
-		}
+	const commentRows = commented.map((t) => ({
+		id: t.commentId!,
+		issueId: t.cur.id,
+		authorId: ctx.actor.id,
+		body: body!,
+		createdAt: now,
+		updatedAt: now
+	}));
+	for (const part of insertChunks(comment, commentRows)) {
+		stmts.push(ctx.db.insert(comment).values(part).onConflictDoNothing());
+	}
+	// 項目を変えない課題も、コメントを付けたら更新日時を進める（1 件のコメントと同じ）
+	const touched = commented.filter((t) => Object.keys(t.patch).length === 0).map((t) => t.cur.id);
+	if (touched.length > 0) {
+		stmts.push(ctx.db.update(issue).set({ updatedAt: now }).where(inList(issue.id, touched)));
 	}
 	const written = targets.filter((t) => Object.keys(t.patch).length > 0 || t.commentId);
 	// 自分の更新では、自分のウォッチを未読にしない（トリガーが立てた分を外す）
@@ -407,9 +428,21 @@ export async function bulkEditIssues(
 	const [first, ...rest] = stmts;
 	await ctx.db.batch([first, ...rest]);
 
+	// 受け取り手は書き込みの前に読んだ行から決める（担当者は書き込んだ後の値）。読み直さない
+	const participants = new Map(
+		written.map(({ cur, patch }) => [
+			cur.id,
+			{
+				reporterId: cur.reporterId,
+				assigneeIds: patch.assigneeIds ?? cur.assigneeIds,
+				commenterIds: commenters.filter((c) => c.issueId === cur.id).map((c) => c.id)
+			}
+		])
+	);
 	await notifyBulk(ctx, {
 		project: p,
 		opId,
+		preloaded: { participants, receiverIds: new Set(fields.assignable.keys()) },
 		items: written.map(({ cur, patch, commentId }) => ({
 			issue: { id: cur.id, number: cur.number, title: cur.title },
 			events: [
@@ -427,11 +460,16 @@ export async function bulkEditIssues(
 			...(t.commentId ? { commentId: t.commentId } : {})
 		}));
 	if (items.length > 0) {
-		dispatchWebhooks(ctx, p, {
-			kind: 'issues_bulk_updated',
-			items,
-			...(commented.length > 0 ? { comment: { body: body!, createdAt: now } } : {})
-		});
+		dispatchWebhooks(
+			ctx,
+			p,
+			{
+				kind: 'issues_bulk_updated',
+				items,
+				...(commented.length > 0 ? { comment: { body: body!, createdAt: now } } : {})
+			},
+			hooks
+		);
 	}
 	return { done, skipped };
 }

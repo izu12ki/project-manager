@@ -1,3 +1,4 @@
+import type { Client, InArgs } from '@libsql/client';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BULK_EDIT_OVER_LIMIT } from '#lib/issue-bulk-edit.ts';
@@ -13,7 +14,14 @@ import {
 	webhook
 } from '../db/schema';
 import { AppError } from '../errors';
-import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
+import {
+	createTestBase,
+	createTestDb,
+	ctxOf,
+	roundTrips,
+	seedProject,
+	seedUser
+} from '../test-utils';
 import { bulkCreateIssues, bulkEditIssues } from './issue-bulk';
 import { listBulkEditNumbers } from './issue-export';
 import {
@@ -23,6 +31,7 @@ import {
 	listIssueTypes,
 	listMilestones
 } from './issue-fields';
+import { bulkEditCommentersQuery, bulkEditIssuesQuery } from './issue-input';
 import { createIssue, deleteIssue, getIssue } from './issues';
 
 const OP = '0193f1c2-0000-4000-8000-0000000000aa';
@@ -239,6 +248,42 @@ describe('bulkEditIssues', () => {
 			.where(eq(issueTable.status, 'in_progress'));
 		const order = rows.sort((a, b) => (a.position < b.position ? -1 : 1)).map((r) => r.number);
 		expect(order).toEqual([4, 1, 3]);
+	});
+
+	it('番号で引く文は (project_id, number) の索引で引く（プロジェクトの全課題を読まない）', async () => {
+		/** 実行計画の各行（SQLite の EXPLAIN QUERY PLAN の detail） */
+		const planOf = async (q: { toSQL(): { sql: string; params: unknown[] } }) => {
+			const { sql: text, params } = q.toSQL();
+			const client = (db as unknown as { $client: Client }).$client;
+			const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
+			return r.rows.map((row) => String(row.detail)).join('\n');
+		};
+		for (const q of [
+			bulkEditIssuesQuery(db, 'ACME', [1, 2]),
+			bulkEditCommentersQuery(db, 'ACME', [1, 2])
+		]) {
+			const plan = await planOf(q);
+			expect(plan).toMatch(
+				/SEARCH issue USING (COVERING )?INDEX \w+ \(project_id=\? AND number=\?\)/
+			);
+			expect(plan).not.toMatch(/SCAN (issue|comment)\b/);
+		}
+	});
+
+	it('D1 の往復は 1 回の呼び出しで 4 回まで（読み取り・書き込み・通知・メール先）', async () => {
+		// 項目の変更・コメント・通知（担当の guest と起票者でない member にメール）・ステータスの位置をすべて含む
+		await createIssue(as(guest), 'ACME', { title: 'D' });
+		await flush();
+		const before = roundTrips(db);
+		await edit(member, [1, 2, 3, 4], { status: 'done', assigneeIds: [guest.id] }, '確認しました');
+		expect(roundTrips(db) - before).toBeLessThanOrEqual(4);
+		// 2 回目（同じ操作）はメール先を読まない
+		const second = roundTrips(db);
+		await createIssue(as(guest), 'ACME', { title: 'E' });
+		const afterCreate = roundTrips(db);
+		await edit(member, [5], { status: 'done', assigneeIds: [guest.id] }, '確認しました');
+		expect(roundTrips(db) - afterCreate).toBeLessThanOrEqual(3);
+		expect(afterCreate).toBeGreaterThan(second);
 	});
 });
 

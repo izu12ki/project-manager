@@ -23,6 +23,7 @@ import { category, comment, issue, issueType, milestone, user } from '../db/sche
 import { AppError } from '../errors';
 import type { IssueEvent } from '../notifications';
 import { DateOrEmptySchema as DateOrEmpty, emptyToNull, parse } from '../validation';
+import { webhooksQuery } from '../webhooks/query';
 import { issueRowRead } from './issue-detail';
 import {
 	categoriesQuery,
@@ -321,6 +322,26 @@ export async function loadUpdateRows(ctx: AppContext, key: string, number: numbe
 	};
 }
 
+/** 番号の課題（プロジェクトで絞る。(project_id, number) の索引で引き、プロジェクトの全課題は読まない） */
+export function bulkEditIssuesQuery(db: DB, key: string, numbers: number[]) {
+	return db
+		.select()
+		.from(issue)
+		.where(and(ofProject(db, key)(issue.projectId), inList(issue.number, numbers)));
+}
+
+/** 番号の課題にコメントした人（課題ごと） */
+export function bulkEditCommentersQuery(db: DB, key: string, numbers: number[]) {
+	const ids = db
+		.select({ id: issue.id })
+		.from(issue)
+		.where(and(ofProject(db, key)(issue.projectId), inList(issue.number, numbers)));
+	return db
+		.selectDistinct({ issueId: comment.issueId, id: comment.authorId })
+		.from(comment)
+		.where(inList(comment.issueId, ids));
+}
+
 /**
  * 画面のまとめて操作（1 回 25 件ほど）に要る行を 1 往復で読む。fields の課題は空（親課題は変えないので要らない。
  * プロジェクトの全課題は読まない）。rows は番号の課題（削除済みも含む。無い番号は入らない）。
@@ -337,10 +358,11 @@ export async function loadBulkEditRows(
 	const commentIds = opts.commentIds ?? [];
 	const rows = await readNamed(ctx, {
 		...fieldReads(ctx, key),
-		issues: db
-			.select()
-			.from(issue)
-			.where(and(ofProject(db, key)(issue.projectId), inList(issue.number, numbers))),
+		issues: bulkEditIssuesQuery(db, key, numbers),
+		// Webhook の送り先。dispatchWebhooks に渡して、送るときに読み直さない
+		hooks: webhooksQuery(db, ofProject(db, key)),
+		// 通知の受け取り手（コメントした人）。notifyBulk に渡して、書き込みの後に読み直さない
+		commenters: bulkEditCommentersQuery(db, key, numbers),
 		tail: opts.status === undefined ? null : tailRead(db, { key, status: opts.status }),
 		comments:
 			commentIds.length === 0
@@ -353,7 +375,9 @@ export async function loadBulkEditRows(
 		fields: toFieldSets(rows, [], new Set()),
 		rows: rows.issues,
 		tail: rows.tail?.[0]?.max ?? null,
-		existingCommentIds: new Set((rows.comments ?? []).map((c) => c.id))
+		existingCommentIds: new Set((rows.comments ?? []).map((c) => c.id)),
+		commenters: rows.commenters,
+		hooks: rows.hooks
 	};
 }
 

@@ -8,10 +8,11 @@ import { apiUser } from '../api';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
-import { issue, webhook, type WebhookEventKind } from '../db/schema';
+import { issue, type WebhookEventKind } from '../db/schema';
 import { apiIssue, projectUrl } from '../services/api-views';
 import { issueListQuery, selectIssueList, toIssueListItems } from '../services/issues';
 import { eventKindOf, withoutDescriptionText, type WebhookBody } from './payload';
+import { webhooksQuery, type WebhookTarget } from './query';
 import { deliver, recordResult } from './send';
 
 export type WebhookTrigger =
@@ -35,16 +36,7 @@ type WebhookProject = { id: string; key: string; name: string };
 
 /** プロジェクトの webhook（送信に要る列）。batch にも入れられる */
 export function projectWebhooksQuery(db: DB, projectId: string) {
-	return db
-		.select({
-			id: webhook.id,
-			url: webhook.url,
-			secret: webhook.secret,
-			events: webhook.events,
-			lastError: webhook.lastError
-		})
-		.from(webhook)
-		.where(eq(webhook.projectId, projectId));
+	return webhooksQuery(db, (col) => eq(col, projectId));
 }
 
 /** 共通の項目（出来事ごとの ID・日時・プロジェクト・操作した人） */
@@ -59,7 +51,7 @@ export function bodyBase(ctx: AppContext, project: WebhookProject) {
 
 type SingleTrigger = Extract<WebhookTrigger, { number: number }>;
 type BulkTrigger = Exclude<WebhookTrigger, SingleTrigger>;
-type Hook = Awaited<ReturnType<typeof projectWebhooksQuery>>[number];
+type Hook = WebhookTarget;
 
 /** 1 件の課題を API の課題詳細と同じ列で（削除した課題も読む）。batch にも入れられる */
 function issueDetailQuery(db: DB, projectId: string, number: number) {
@@ -163,7 +155,12 @@ async function send(ctx: AppContext, hooks: Hook[], body: WebhookBody) {
 	);
 }
 
-async function run(ctx: AppContext, project: WebhookProject, trigger: WebhookTrigger) {
+async function run(
+	ctx: AppContext,
+	project: WebhookProject,
+	trigger: WebhookTrigger,
+	preloaded?: Hook[]
+) {
 	const kinds = eventKindsOf(trigger);
 	const selected = (hooks: Hook[]) =>
 		hooks.filter((h) => kinds === null || kinds.some((k) => h.events.includes(k)));
@@ -181,19 +178,23 @@ async function run(ctx: AppContext, project: WebhookProject, trigger: WebhookTri
 		return;
 	}
 	// 一括は課題が最大 100 件なので、webhook があるときだけ読む
-	const targets = selected(await projectWebhooksQuery(ctx.db, project.id));
+	const targets = selected(preloaded ?? (await projectWebhooksQuery(ctx.db, project.id)));
 	if (targets.length === 0) return;
 	await send(ctx, targets, await bulkBody(ctx, project, trigger));
 }
 
-/** 書き込みの確定後に呼ぶ。中身はすべて ctx.waitUntil の中で行い、例外を投げない */
+/**
+ * 書き込みの確定後に呼ぶ。中身はすべて ctx.waitUntil の中で行い、例外を投げない。
+ * hooks は呼び出し側が先に読んだ webhook（一括のときだけ使う。画面のまとめて操作は最初の読み取りに入れて往復を減らす）
+ */
 export function dispatchWebhooks(
 	ctx: AppContext,
 	project: WebhookProject,
-	trigger: WebhookTrigger
+	trigger: WebhookTrigger,
+	hooks?: Hook[]
 ): void {
 	ctx.waitUntil(
-		run(ctx, project, trigger).catch((e) => {
+		run(ctx, project, trigger, hooks).catch((e) => {
 			console.error('[webhook] failed', e);
 		})
 	);

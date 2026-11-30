@@ -36,6 +36,8 @@ function fakeIssue(id: string, commentCount = 0): ExportIssue {
 		parentNumber: null,
 		startDate: null,
 		dueDate: null,
+		estimatedHours: null,
+		actualHours: null,
 		createdAt: new Date(0),
 		updatedAt: new Date(0),
 		attachmentCount: 0,

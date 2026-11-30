@@ -31,6 +31,9 @@ export interface ExportIssue {
 	/** 'YYYY-MM-DD' */
 	startDate: string | null;
 	dueDate: string | null;
+	/** 時間。未設定は null */
+	estimatedHours: number | null;
+	actualHours: number | null;
 	createdAt: Date;
 	updatedAt: Date;
 	attachmentCount: number;
@@ -101,6 +104,9 @@ function cell(value: string): string {
 	return `"${value.replace(/\r\n|\r|\n/g, '\\n').replaceAll('"', '""')}"`;
 }
 
+/** 時間は `2.5`・`3` の形（末尾の 0 は付けない）。未設定は空 */
+const hours = (n: number | null) => (n === null ? '' : String(n));
+
 function issueCells(p: ExportProject, i: ExportIssue): Record<Column, string> {
 	return {
 		ID: i.id,
@@ -112,7 +118,7 @@ function issueCells(p: ExportProject, i: ExportIssue): Record<Column, string> {
 		種別: i.typeName ?? '',
 		カテゴリーID: i.categories.map((c) => c.id).join(','),
 		カテゴリー名: i.categories.map((c) => c.name).join(','),
-		// このツールにない項目は空にする（発生バージョン・予定時間・実績時間・共有）。
+		// このツールにない項目は空にする（発生バージョン・共有）。
 		// 最後に更新した人は記録していない（編集履歴から引くと読み取りが増える）
 		バージョンID: '',
 		発生バージョン: '',
@@ -134,8 +140,8 @@ function issueCells(p: ExportProject, i: ExportIssue): Record<Column, string> {
 		親課題キー: i.parentNumber === null ? '' : `${p.key}-${i.parentNumber}`,
 		開始日: date(i.startDate),
 		期限日: date(i.dueDate),
-		予定時間: '',
-		実績時間: '',
+		予定時間: hours(i.estimatedHours),
+		実績時間: hours(i.actualHours),
 		更新者ID: '',
 		更新者: '',
 		更新日: dateTime(i.updatedAt),

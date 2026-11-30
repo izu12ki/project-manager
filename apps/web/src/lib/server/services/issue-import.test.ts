@@ -380,6 +380,7 @@ describe('issue-import: run', () => {
 
 		const d3 = get('DEMO-3');
 		expect(d3.parentId).toBeNull();
+		expect(d3).toMatchObject({ estimatedHours: 3, actualHours: 2.5 });
 		expect(d3.description).toBe(
 			[
 				'---',
@@ -388,8 +389,6 @@ describe('issue-import: run', () => {
 					'- 担当者（Backlog）: 髙田 一郎①',
 					'- 親課題（Backlog）: DEMO-99',
 					'- 発生バージョン: 1.0',
-					'- 予定時間: 3',
-					'- 実績時間: 2.5',
 					'- 添付ファイル: 2 件（移行していません）'
 				].join('\n')
 			].join('\n\n')
@@ -420,6 +419,14 @@ describe('issue-import: run', () => {
 		expect(base.sent).toEqual([]);
 		const [unknown] = await db.select().from(user).where(eq(user.id, 'unknown-user'));
 		expect(unknown.name).toBe('不明なユーザー');
+	});
+
+	it('読めない時間は本文の移行情報に残す', async () => {
+		await run([row({ estimatedHours: '3h', actualHours: '1.234' })]);
+		const [d] = await db.select().from(issue).where(eq(issue.projectId, projectId));
+		expect(d).toMatchObject({ estimatedHours: null, actualHours: null });
+		expect(d.description).toContain('- 予定時間: 3h');
+		expect(d.description).toContain('- 実績時間: 1.234');
 	});
 
 	it('Backlog の番号のまま取り込み、後から起票した課題は最大の番号の続きになる', async () => {

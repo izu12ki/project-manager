@@ -7,8 +7,10 @@
 		CircleDot,
 		CornerLeftUp,
 		Flag,
+		Hourglass,
 		Milestone,
 		Tag,
+		Timer,
 		UserRoundCheck,
 		UsersRound
 	} from '@lucide/svelte';
@@ -135,6 +137,24 @@
 					<label for="issue-start-date"><Calendar style="--c: var(--c-lime)" />開始日</label>
 					<div><input class="input" id="issue-start-date" type="date" name="startDate" /></div>
 				</div>
+				<div class="prop-row">
+					<label for="issue-estimated-hours">
+						<Hourglass style="--c: var(--c-violet)" />予定時間
+					</label>
+					<div class="hours-field">
+						<input
+							class="input"
+							id="issue-estimated-hours"
+							type="number"
+							name="estimatedHours"
+							inputmode="decimal"
+							min="0"
+							max="9999.99"
+							step="0.01"
+						/>
+						<span>時間</span>
+					</div>
+				</div>
 			</div>
 			<div class="prop-list prop-list-wide">
 				{#if data.canAssign}
@@ -197,6 +217,22 @@
 				<div class="prop-row">
 					<label for="issue-due-date"><CalendarClock style="--c: var(--c-red)" />期限日</label>
 					<div><input class="input" id="issue-due-date" type="date" name="dueDate" /></div>
+				</div>
+				<div class="prop-row">
+					<label for="issue-actual-hours"><Timer style="--c: var(--c-blue)" />実績時間</label>
+					<div class="hours-field">
+						<input
+							class="input"
+							id="issue-actual-hours"
+							type="number"
+							name="actualHours"
+							inputmode="decimal"
+							min="0"
+							max="9999.99"
+							step="0.01"
+						/>
+						<span>時間</span>
+					</div>
 				</div>
 			</div>
 		</div>

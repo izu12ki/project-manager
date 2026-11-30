@@ -543,6 +543,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('checkbox', { name: '顧客 太郎' }).check();
 	await page.getByLabel('マイルストーン').selectOption({ label: 'v1.0（11/30 リリース）' });
 	await page.getByLabel('完了理由').selectOption({ label: '対応済み' });
+	await page.getByLabel('予定時間').fill('3');
+	await page.getByLabel('実績時間').fill('2.5');
 	await page.getByRole('button', { name: '保存' }).click();
 	await expect(page.getByText('保存しました')).toBeVisible();
 	await page.reload();
@@ -551,6 +553,15 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page.getByLabel('マイルストーン').locator('option:checked')).toHaveText(
 		'v1.0（11/30 リリース）'
 	);
+	await expect(page.getByLabel('予定時間')).toHaveValue('3');
+	await expect(page.getByLabel('実績時間')).toHaveValue('2.5');
+	// 欄を空にして保存すると未設定に戻る。触っていない実績時間は変わらない
+	await page.getByLabel('予定時間').fill('');
+	await page.getByRole('button', { name: '保存' }).click();
+	await expect(page.getByText('保存しました').last()).toBeVisible();
+	await page.reload();
+	await expect(page.getByLabel('予定時間')).toHaveValue('');
+	await expect(page.getByLabel('実績時間')).toHaveValue('2.5');
 
 	// 6a. メンバーが課題をウォッチする（この後の 6b・6c の自分の更新では未読にならない）
 	await page.getByRole('button', { name: 'ウォッチする' }).click();

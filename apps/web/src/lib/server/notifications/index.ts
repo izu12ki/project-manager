@@ -1,10 +1,11 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { inList, insertChunks } from '../db/limits';
 import { uuidv7 } from 'uuidv7';
 import { extractMentionIds } from '#lib/mentions.ts';
 import type { Priority, StatusDef } from '#lib/labels.ts';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
+import { derivedId } from '../derived-id';
 import { comment, issue, notification, user, userIntegration } from '../db/schema';
 import type { MailMessage } from '../mailer';
 import { listStatusesOf } from '../services/issue-fields';
@@ -280,8 +281,9 @@ interface BulkTally {
 }
 
 /**
- * 一括 API の更新が確定した後に呼ぶ。課題ごとに planNotifications を適用し、
- * 受信者ごとに 1 件のまとめ通知（アプリ内 + Slack DM）にする。失敗しても元の操作には影響させない
+ * 一括 API・画面のまとめて操作の更新が確定した後に呼ぶ。課題ごとに planNotifications を適用し、
+ * 受信者ごとに 1 件のまとめ通知（アプリ内 + Slack DM・メール）にする。opId があれば同じ操作の通知を 1 件にまとめる
+ * （upsertOperationRows）。失敗しても元の操作には影響させない
  */
 export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promise<void> {
 	try {
@@ -332,20 +334,84 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 					? { userId, type: 'bulk_mentioned', count: t.mentioned }
 					: { userId, type: 'bulk_updated', count: t.notified }
 		);
-		const [first, ...rest] = insertChunks(
-			notification,
-			rows.map((r) => ({
-				id: uuidv7(),
-				actorId: ctx.actor.id,
-				projectId: input.project.id,
-				...r
-			}))
-		).map((part) => ctx.db.insert(notification).values(part));
-		await ctx.db.batch([first, ...rest]);
-		await sendBulkExternal(ctx, input.project, rows);
+		if (input.opId === undefined) {
+			const [first, ...rest] = insertChunks(
+				notification,
+				rows.map((r) => ({
+					id: uuidv7(),
+					actorId: ctx.actor.id,
+					projectId: input.project.id,
+					...r
+				}))
+			).map((part) => ctx.db.insert(notification).values(part));
+			await ctx.db.batch([first, ...rest]);
+			await sendBulkExternal(ctx, input.project, rows);
+			return;
+		}
+		await upsertOperationRows(ctx, input.project, input.opId, rows);
 	} catch (e) {
 		console.error('[notify] bulk failed', e);
 	}
+}
+
+/** まとめ通知の理由の強さ（担当 > メンション > その他） */
+const BULK_RANK: Record<BulkType, number> = {
+	bulk_assigned: 3,
+	bulk_mentioned: 2,
+	bulk_updated: 1
+};
+const rankSql = (col: SQL | typeof notification.type) =>
+	sql`(case ${col} when 'bulk_assigned' then 3 when 'bulk_mentioned' then 2 else 1 end)`;
+
+/**
+ * 画面のまとめて操作（opId あり）の通知。行の ID を操作と受け取る人から決め、2 回目以降のリクエストでは同じ行に
+ * 足す: 強い理由なら型と件数を置き換え、同じ理由なら件数を足し、弱い理由なら変えない（足したら未読に戻す）。
+ * メール・Slack は、その人の行を初めて作ったときと、強い理由に上がったときだけ送る
+ */
+async function upsertOperationRows(
+	ctx: AppContext,
+	project: BulkNotifyInput['project'],
+	opId: string,
+	rows: BulkRow[]
+): Promise<void> {
+	const withIds = await Promise.all(
+		rows.map(async (r) => ({ ...r, id: await derivedId('bulk-notification', opId, r.userId) }))
+	);
+	const existing = await ctx.db
+		.select({ id: notification.id, type: notification.type })
+		.from(notification)
+		.where(
+			inList(
+				notification.id,
+				withIds.map((r) => r.id)
+			)
+		);
+	const typeOf = new Map(existing.map((r) => [r.id, r.type as BulkType]));
+	const excluded = sql.raw('excluded.type');
+	const stronger = sql`${rankSql(excluded)} > ${rankSql(notification.type)}`;
+	const same = sql`${rankSql(excluded)} = ${rankSql(notification.type)}`;
+	const [first, ...rest] = insertChunks(
+		notification,
+		withIds.map((r) => ({ ...r, actorId: ctx.actor.id, projectId: project.id }))
+	).map((part) =>
+		ctx.db
+			.insert(notification)
+			.values(part)
+			.onConflictDoUpdate({
+				target: notification.id,
+				set: {
+					type: sql`case when ${stronger} then excluded.type else ${notification.type} end`,
+					count: sql`case when ${stronger} then excluded.count when ${same} then ${notification.count} + excluded.count else ${notification.count} end`,
+					readAt: sql`case when ${stronger} or ${same} then null else ${notification.readAt} end`
+				}
+			})
+	);
+	await ctx.db.batch([first, ...rest]);
+	const fresh = withIds.filter((r) => {
+		const before = typeOf.get(r.id);
+		return before === undefined || BULK_RANK[r.type] > BULK_RANK[before];
+	});
+	if (fresh.length > 0) await sendBulkExternal(ctx, project, fresh);
 }
 
 async function sendBulkExternal(

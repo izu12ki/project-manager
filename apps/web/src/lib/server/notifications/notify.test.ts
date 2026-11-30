@@ -348,6 +348,90 @@ describe('notifyBulk', () => {
 		);
 	});
 
+	describe('操作 ID（opId）', () => {
+		const opId = '0193f1c2-0000-4000-8000-000000000001';
+		const assign = (i: NotifyInput['issue'], withOp = true) =>
+			notifyBulk(as(admin), {
+				project,
+				...(withOp ? { opId } : {}),
+				items: [{ issue: i, events: [{ kind: 'assignees_added', assigneeIds: [member.id] }] }]
+			});
+		const mails = async () => {
+			await Promise.all(base.pending);
+			return base.sent.filter((m) => m.to === member.email).length;
+		};
+		// 起票者の guest にもステータスの変更が届くので、member の行だけを見る
+		const memberRows = async () => (await rows()).filter((r) => r.userId === member.id);
+
+		it('同じ opId の 2 回目は件数を足し、既読を戻し、メールを送らない', async () => {
+			await assign(issues[0]);
+			expect(await mails()).toBe(1);
+			await db.update(notification).set({ readAt: new Date() });
+			await assign(issues[1]);
+			const all = await db.select().from(notification);
+			expect(all).toHaveLength(1);
+			expect(all[0]).toMatchObject({
+				userId: member.id,
+				type: 'bulk_assigned',
+				count: 2,
+				readAt: null
+			});
+			expect(await mails()).toBe(1);
+		});
+
+		it('2 回目で強い理由になったら型を上げて件数を置き換え、メールを送る', async () => {
+			// 1 回目: 担当者の member はステータスの変更で bulk_updated（メールなし）
+			await db.update(issue).set({ assigneeIds: [member.id] });
+			await notifyBulk(as(admin), {
+				project,
+				opId,
+				items: [
+					{ issue: issues[0], events: [{ kind: 'status_changed', from: 'todo', to: 'done' }] }
+				]
+			});
+			expect(await memberRows()).toEqual([
+				{ userId: member.id, type: 'bulk_updated', count: 1, projectId: project.id, issueId: null }
+			]);
+			expect(await mails()).toBe(0);
+			// 2 回目: 2 件の担当に（強い理由）→ 同じ行が bulk_assigned・count 2、メールが 1 通
+			await db.update(issue).set({ assigneeIds: [] });
+			await notifyBulk(as(admin), {
+				project,
+				opId,
+				items: issues.map((i) => ({
+					issue: i,
+					events: [{ kind: 'assignees_added', assigneeIds: [member.id] }]
+				}))
+			});
+			expect(await memberRows()).toEqual([
+				{ userId: member.id, type: 'bulk_assigned', count: 2, projectId: project.id, issueId: null }
+			]);
+			expect(await mails()).toBe(1);
+		});
+
+		it('弱い理由の 2 回目は行を変えない', async () => {
+			await assign(issues[0]);
+			await db.update(issue).set({ assigneeIds: [member.id] });
+			await notifyBulk(as(admin), {
+				project,
+				opId,
+				items: [
+					{ issue: issues[1], events: [{ kind: 'status_changed', from: 'todo', to: 'done' }] }
+				]
+			});
+			expect(await memberRows()).toEqual([
+				{ userId: member.id, type: 'bulk_assigned', count: 1, projectId: project.id, issueId: null }
+			]);
+		});
+
+		it('opId がなければ今どおり呼ぶたびに別の行', async () => {
+			await assign(issues[0], false);
+			await assign(issues[1], false);
+			expect(await rows()).toHaveLength(2);
+			expect(await mails()).toBe(2);
+		});
+	});
+
 	it('内部で失敗しても例外を投げずにログする', async () => {
 		const err = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const broken = {

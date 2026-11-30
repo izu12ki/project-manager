@@ -19,5 +19,10 @@ export interface NotifyInput {
 /** 一括 API の更新。課題ごとの出来事を notifyBulk がまとめる */
 export interface BulkNotifyInput {
 	project: NotifyInput['project'];
+	/**
+	 * 画面のまとめて操作の操作 ID（ブラウザが作る）。25 件ずつ何度も呼ぶので、同じ操作の通知は受け取る人ごとに
+	 * 1 行にまとめ、メール・Slack も 1 通にする。一括 API では付けない（呼ぶたびに別の通知）
+	 */
+	opId?: string;
 	items: { issue: NotifyInput['issue']; events: IssueEvent[] }[];
 }

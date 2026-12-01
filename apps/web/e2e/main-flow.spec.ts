@@ -555,13 +555,15 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	);
 	await expect(page.getByLabel('予定時間')).toHaveValue('3');
 	await expect(page.getByLabel('実績時間')).toHaveValue('2.5');
-	// 欄を空にして保存すると未設定に戻る。触っていない実績時間は変わらない
+	// 欄を空にして保存すると未設定に戻る。矢印キーは 1 時間ずつ増え、小数の値のままでも保存できる
 	await page.getByLabel('予定時間').fill('');
+	await page.getByLabel('実績時間').press('ArrowUp');
+	await expect(page.getByLabel('実績時間')).toHaveValue('3.5');
 	await page.getByRole('button', { name: '保存' }).click();
 	await expect(page.getByText('保存しました').last()).toBeVisible();
 	await page.reload();
 	await expect(page.getByLabel('予定時間')).toHaveValue('');
-	await expect(page.getByLabel('実績時間')).toHaveValue('2.5');
+	await expect(page.getByLabel('実績時間')).toHaveValue('3.5');
 
 	// 6a. メンバーが課題をウォッチする（この後の 6b・6c の自分の更新では未読にならない）
 	await page.getByRole('button', { name: 'ウォッチする' }).click();

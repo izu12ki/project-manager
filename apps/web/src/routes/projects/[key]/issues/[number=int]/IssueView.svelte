@@ -518,6 +518,7 @@
 					disabled={!perms.edit}
 				/>
 			</div>
+			<!-- step="any": 矢印キーは 1 時間ずつ、小数（0.25 など）も入力できる。step="1" だと小数の値で属性フォーム全体を送れなくなる -->
 			<div class="prop-row">
 				<label for="issue-estimated-hours">
 					<Hourglass style="--c: var(--c-violet)" />予定時間
@@ -531,7 +532,7 @@
 						inputmode="decimal"
 						min="0"
 						max="9999.99"
-						step="0.01"
+						step="any"
 						disabled={!perms.edit}
 					/>
 					<span>時間</span>
@@ -548,7 +549,7 @@
 						inputmode="decimal"
 						min="0"
 						max="9999.99"
-						step="0.01"
+						step="any"
 						disabled={!perms.edit}
 					/>
 					<span>時間</span>

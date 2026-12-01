@@ -150,7 +150,7 @@
 							inputmode="decimal"
 							min="0"
 							max="9999.99"
-							step="0.01"
+							step="any"
 						/>
 						<span>時間</span>
 					</div>
@@ -229,7 +229,7 @@
 							inputmode="decimal"
 							min="0"
 							max="9999.99"
-							step="0.01"
+							step="any"
 						/>
 						<span>時間</span>
 					</div>

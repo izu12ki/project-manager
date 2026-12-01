@@ -130,7 +130,11 @@ export function parseCustomValue(
 			? fail(messageFor('text'))
 			: { ok: true, value: raw };
 	}
-	return raw.length > CUSTOM_TEXTAREA_MAX ? fail(messageFor('textarea')) : { ok: true, value: raw };
+	// 改行は LF にそろえる（ブラウザは textarea を LF で返すので、CRLF のまま持つと次の保存が偽の変更になる）
+	const text = raw.replace(/\r\n?/g, '\n');
+	return text.length > CUSTOM_TEXTAREA_MAX
+		? fail(messageFor('textarea'))
+		: { ok: true, value: text };
 }
 
 /** 形が合わない・上限を超えたときの文言 */
@@ -155,6 +159,26 @@ export function visibleCustomValues(
 	for (const def of defs) {
 		const v = values[def.id];
 		if (v === undefined || !appliesTo(def, typeId)) continue;
+		if (hasItems(def.type)) {
+			const ids = inItemOrder(def, Array.isArray(v) ? v : [String(v)]);
+			if (ids.length === 0) continue;
+			out[def.id] = isMulti(def.type) ? ids : ids[0];
+		} else if (v !== '' && !(Array.isArray(v) && v.length === 0)) {
+			out[def.id] = v;
+		}
+	}
+	return out;
+}
+
+/**
+ * 種別は見ずに、消した属性・消した選択肢の値だけを落とす（画面に送る値。
+ * 種別の変更で出る属性の値を、保存前に見せるため種別では落とさない）
+ */
+export function existingCustomValues(defs: CustomFieldDef[], values: CustomValues): CustomValues {
+	const out: CustomValues = {};
+	for (const def of defs) {
+		const v = values[def.id];
+		if (v === undefined) continue;
 		if (hasItems(def.type)) {
 			const ids = inItemOrder(def, Array.isArray(v) ? v : [String(v)]);
 			if (ids.length === 0) continue;

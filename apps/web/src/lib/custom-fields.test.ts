@@ -8,6 +8,7 @@ import {
 	isReservedFieldName,
 	parseCustomValue,
 	parseCustomValueCsv,
+	existingCustomValues,
 	visibleCustomValues,
 	type CustomFieldDef
 } from './custom-fields';
@@ -55,6 +56,13 @@ describe('parseCustomValue', () => {
 		});
 	});
 
+	it('文章の CRLF・CR は LF にそろえる', () => {
+		expect(parseCustomValue(def({ type: 'textarea' }), 'a\r\nb\rc')).toEqual({
+			ok: true,
+			value: 'a\nb\nc'
+		});
+	});
+
 	it('数値は整数 12 桁・小数 4 桁まで、負も可。文字列でも数でも受ける', () => {
 		expect(parseCustomValue(def({ type: 'number' }), '-12.5')).toEqual({ ok: true, value: -12.5 });
 		expect(parseCustomValue(def({ type: 'number' }), 3)).toEqual({ ok: true, value: 3 });
@@ -93,6 +101,20 @@ describe('parseCustomValue', () => {
 			message: '選択肢が見つかりません'
 		});
 		expect(parseCustomValue(def({ type: 'select', items }), ['a'])).toMatchObject({ ok: false });
+	});
+});
+
+describe('existingCustomValues', () => {
+	it('消した属性・消した選択肢の値だけ落とし、種別では落とさない', () => {
+		const defs = [
+			def({ id: 'f1', type: 'checkbox', items }),
+			def({ id: 'f2', type: 'text', issueTypeIds: ['bug'] })
+		];
+		expect(existingCustomValues(defs, { f1: ['zz', 'b'], f2: 'x', gone: 'y' })).toEqual({
+			f1: ['b'],
+			f2: 'x'
+		});
+		expect(existingCustomValues(defs, { f1: ['zz'], f2: '' })).toEqual({});
 	});
 });
 

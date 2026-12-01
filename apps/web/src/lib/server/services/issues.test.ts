@@ -1404,6 +1404,14 @@ describe('issues', () => {
 			expect(await listIssueChanges(as(member), 'ACME', 1)).toHaveLength(1);
 		});
 
+		it('文章の改行が CRLF でも LF で保存済みなら変更にならない', async () => {
+			await createCustomField(as(admin), 'ACME', { name: 'メモ', type: 'textarea' });
+			const memo = (await listCustomFields(as(admin), 'ACME')).find((d) => d.name === 'メモ')!.id;
+			await createIssue(as(member), 'ACME', { title: 'A', customFields: { [memo]: 'a\nb' } });
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [memo]: 'a\r\nb' } });
+			expect(await listIssueChanges(as(member), 'ACME', 1)).toHaveLength(0);
+		});
+
 		it('issueSetValues は変えたキーだけ書く', async () => {
 			await createIssue(as(member), 'ACME', { title: 'A', customFields: { [env]: 'prod' } });
 			const [row] = await db.select().from(issueTable);

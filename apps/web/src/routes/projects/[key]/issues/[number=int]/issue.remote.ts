@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import { command, form, query } from '$app/server';
 import { attachmentUrl, isSafeImage } from '#lib/attachment-rules.ts';
+import { existingCustomValues } from '#lib/custom-fields.ts';
 import { can } from '#lib/server/authz.ts';
 import { renderMarkdown } from '#lib/markdown/render.ts';
 import { getUnreadCount } from '#lib/notifications.remote.ts';
@@ -70,7 +71,12 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 		// 削除した課題は閲覧だけできる
 		const writable = !project.archivedAt && !issue.deletedAt;
 		return {
-			issue: { ...issue, descriptionHtml: renderMarkdown(issue.description, { projectKeys }) },
+			issue: {
+				...issue,
+				// 消した属性・選択肢の値は送らない
+				customValues: existingCustomValues(customFields, issue.customValues),
+				descriptionHtml: renderMarkdown(issue.description, { projectKeys })
+			},
 			// コメントの Markdown はブラウザで HTML にする（getComments）。課題キーをリンクにするのに使う
 			projectKeys: [...projectKeys],
 			assignees,

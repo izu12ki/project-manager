@@ -430,7 +430,8 @@ describe('getNewIssueRows', () => {
 			categories: await listCategories(ctx, 'ACME'),
 			milestones: await listMilestones(ctx, 'ACME'),
 			parentCandidates: await listParentCandidates(ctx, 'ACME'),
-			parent: null
+			parent: null,
+			customFields: []
 		});
 		// 親に指定した課題も同じ 1 往復で引く。子課題（#2）は親にできない
 		const withParent = await getNewIssueRows(ctx, 'ACME', 1);

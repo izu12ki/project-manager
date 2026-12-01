@@ -14,6 +14,7 @@
 		UserRoundCheck,
 		UsersRound
 	} from '@lucide/svelte';
+	import CustomFieldInputs from '#lib/components/CustomFieldInputs.svelte';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
 	import MarkdownEditor from '#lib/components/MarkdownEditor.svelte';
@@ -235,6 +236,17 @@
 					</div>
 				</div>
 			</div>
+			<!-- 選んだ種別に出すカスタム属性 -->
+			{#if data.customFields.length > 0}
+				<div class="prop-list prop-list-wide">
+					<CustomFieldInputs
+						defs={data.customFields}
+						typeId={typeId ?? null}
+						values={{}}
+						disabled={false}
+					/>
+				</div>
+			{/if}
 		</div>
 	</div>
 	<div class="pt-2">{@render actions()}</div>

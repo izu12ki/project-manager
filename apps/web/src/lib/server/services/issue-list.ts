@@ -15,6 +15,7 @@ import type { DB } from '../db';
 import { cachedRead } from '../db/cached-read';
 import { inList } from '../db/limits';
 import { issue, projectIssueCount } from '../db/schema';
+import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { categoriesQuery, milestonesQuery } from './issue-fields';
 import {
 	deletedIssuesQuery,
@@ -39,6 +40,7 @@ import { assignableUsersQuery } from './projects';
 const assignableOf = cachedByKey(assignableUsersQuery);
 const categoriesOf = cachedByKey(categoriesQuery);
 const milestonesOf = cachedByKey(milestonesQuery);
+const customFieldsOf = cachedByKey(customFieldsQuery);
 const deletedIssuesOf = cachedByKey(deletedIssuesQuery);
 const parentCandidatesOf = cachedByKey((db, of) => parentCandidatesQuery(db, of));
 
@@ -190,7 +192,7 @@ export async function getIssueListRows(
 export async function getNewIssueRows(ctx: AppContext, key: string, parentNumber?: number) {
 	const { db } = ctx;
 	const of = ofProject(db, key);
-	const [access, assignable, categories, milestones, parentCandidates, parents] =
+	const [access, assignable, categories, milestones, parentCandidates, parents, customFields] =
 		await ctx.readBatch([
 			projectAccessRead(ctx, key),
 			assignableOf(db, key),
@@ -198,7 +200,8 @@ export async function getNewIssueRows(ctx: AppContext, key: string, parentNumber
 			milestonesOf(db, key),
 			parentCandidatesOf(db, key),
 			// 番号は 1 から振るので、0 はどの課題にも当たらない
-			parentByNumberQuery(db, of, parentNumber ?? 0)
+			parentByNumberQuery(db, of, parentNumber ?? 0),
+			customFieldsOf(db, key)
 		]);
 	const project = checkProjectAccess(ctx, access);
 	authorize(ctx.actor, 'issue:create');
@@ -208,6 +211,7 @@ export async function getNewIssueRows(ctx: AppContext, key: string, parentNumber
 		categories,
 		milestones,
 		parentCandidates,
-		parent: parents[0] ?? null
+		parent: parents[0] ?? null,
+		customFields: customFields.map(toCustomFieldDef)
 	};
 }

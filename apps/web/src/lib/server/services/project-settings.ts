@@ -9,6 +9,7 @@ import {
 	pendingInvitationsQuery,
 	toPendingInvitations
 } from './invitations';
+import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { categoriesQuery, issueTypesQuery, milestonesQuery } from './issue-fields';
 import { cachedByKey, checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { membersQuery } from './projects';
@@ -44,6 +45,7 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		issueTypes,
 		categories,
 		milestones,
+		customFields,
 		webhooks
 	] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
@@ -55,6 +57,7 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		cachedByKey(issueTypesQuery)(db, key),
 		cachedByKey(categoriesQuery)(db, key),
 		cachedByKey(milestonesQuery)(db, key),
+		cachedByKey(customFieldsQuery)(db, key),
 		webhooksQuery(db, of)
 	]);
 	return {
@@ -65,6 +68,7 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		issueTypes,
 		categories,
 		milestones,
+		customFields: customFields.map(toCustomFieldDef),
 		webhooks
 	};
 }

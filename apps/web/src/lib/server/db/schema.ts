@@ -9,6 +9,7 @@ import {
 	text,
 	uniqueIndex
 } from 'drizzle-orm/sqlite-core';
+import { CUSTOM_FIELD_TYPES, type CustomFieldItem, type CustomValues } from '../../custom-fields';
 import { COLORS, PRIORITIES, RESOLUTIONS, type IssueChangeItem } from '../../labels';
 
 const now = sql`(cast(unixepoch('subsecond') * 1000 as integer))`;
@@ -269,6 +270,28 @@ export const milestone = sqliteTable(
 	(t) => [uniqueIndex('milestone_project_name_uq').on(t.projectId, t.name)]
 );
 
+export const customField = sqliteTable(
+	'custom_field',
+	{
+		id: text().primaryKey(),
+		projectId: text('project_id')
+			.notNull()
+			.references(() => project.id, { onDelete: 'cascade' }),
+		name: text().notNull(),
+		/** 作った後は変えられない */
+		type: text({ enum: CUSTOM_FIELD_TYPES }).notNull(),
+		description: text().notNull().default(''),
+		required: integer({ mode: 'boolean' }).notNull().default(false),
+		/** 出す課題種別。[] ならすべての課題 */
+		issueTypeIds: text('issue_type_ids', { mode: 'json' }).$type<string[]>().notNull().default([]),
+		/** 選択肢（選択肢を持つ形式だけ）。配列の順が並び順 */
+		items: text({ mode: 'json' }).$type<CustomFieldItem[]>().notNull().default([]),
+		position: integer().notNull(),
+		createdAt: createdAt()
+	},
+	(t) => [uniqueIndex('custom_field_project_name_uq').on(t.projectId, t.name)]
+);
+
 export const issue = sqliteTable(
 	'issue',
 	{
@@ -303,6 +326,11 @@ export const issue = sqliteTable(
 		/** 予定時間・実績時間（時間）。未設定は null */
 		estimatedHours: real('estimated_hours'),
 		actualHours: real('actual_hours'),
+		/** カスタム属性の値。キーは custom_field.id。消した属性のキーも残す（表示では落とす） */
+		customValues: text('custom_values', { mode: 'json' })
+			.$type<CustomValues>()
+			.notNull()
+			.default({}),
 		/** 付いているカテゴリーの category.id（プロジェクトのカテゴリー順）。なしは [] */
 		categoryIds: text('category_ids', { mode: 'json' }).$type<string[]>().notNull().default([]),
 		/**

@@ -8,6 +8,7 @@ import {
 	seedProject,
 	seedUser
 } from '../test-utils';
+import { createCustomField, listCustomFields } from './custom-fields';
 import { createInvitation, listPendingInvitations } from './invitations';
 import {
 	createCategory,
@@ -35,6 +36,7 @@ describe('getProjectSettingsRows', () => {
 		for (const key of ['OTHER', 'ACME']) {
 			await createCategory(as(admin), key, { name: `${key} カテゴリー` });
 			await createMilestone(as(admin), key, { name: `${key} v1` });
+			await createCustomField(as(admin), key, { name: `${key} 属性`, type: 'text' });
 			await createWebhook(as(admin), key, {
 				name: `${key} の受け口`,
 				url: 'https://hooks.example.com/a',
@@ -65,6 +67,7 @@ describe('getProjectSettingsRows', () => {
 			issueTypes: await listIssueTypes(ctx, 'ACME'),
 			categories: await listCategories(ctx, 'ACME'),
 			milestones: await listMilestones(ctx, 'ACME'),
+			customFields: await listCustomFields(ctx, 'ACME'),
 			webhooks: await webhooksQuery(db, byProjectId(p.id))
 		});
 		expect(rows.webhooks.map((w) => w.name)).toEqual(['ACME の受け口']);

@@ -41,7 +41,7 @@ import {
 	listMilestones
 } from './issue-fields';
 import { categoryIdsValue, issueSetValues } from './issue-input';
-import { createCustomField, listCustomFields } from './custom-fields';
+import { createCustomField, listCustomFields, updateCustomField } from './custom-fields';
 import { HOURS_MESSAGE } from '#lib/hours.ts';
 import { listNotifications } from './notifications';
 import { listAssignableUsers, requireProject, setProjectArchived } from './projects';
@@ -1360,7 +1360,10 @@ describe('issues', () => {
 			});
 			await expect(
 				updateIssue(as(member), 'ACME', 2, { customFields: { [sev]: null } })
-			).rejects.toMatchObject({ code: 'validation' });
+			).rejects.toMatchObject({
+				code: 'validation',
+				fields: { [`customFields.${sev}`]: ['「重要度」を入力してください'] }
+			});
 		});
 
 		it('種別を変える更新は変えた後の種別で確かめる', async () => {
@@ -1412,7 +1415,41 @@ describe('issues', () => {
 				.update(issueTable)
 				.set(issueSetValues(row.projectId, { customValues: { [env]: 'y' } }))
 				.where(eq(issueTable.id, row.id));
-			expect(await values(1)).toEqual({ [env]: 'y', [sev]: a });
+			const [after] = await db.select().from(issueTable).where(eq(issueTable.id, row.id));
+			expect(after.customValues).toEqual({ [env]: 'y', [sev]: a });
+		});
+
+		it('見えている値と比べる: 選択肢の並べ替え・削除では変更にならない', async () => {
+			await createCustomField(as(admin), 'ACME', {
+				name: '対象',
+				type: 'multiSelect',
+				items: [{ name: 'X' }, { name: 'Y' }]
+			});
+			const multi = (await listCustomFields(as(admin), 'ACME')).find((d) => d.name === '対象')!;
+			const [x, y] = multi.items.map((i) => i.id);
+			await createIssue(as(member), 'ACME', {
+				title: 'A',
+				typeId: bug,
+				customFields: { [sev]: a, [multi.id]: [x, y] }
+			});
+			await updateCustomField(as(admin), 'ACME', multi.id, {
+				name: '対象',
+				items: [
+					{ id: y, name: 'Y' },
+					{ id: x, name: 'X' }
+				]
+			});
+			const reordered = (await listCustomFields(as(admin), 'ACME')).find((d) => d.id === multi.id)!;
+			expect(reordered.items.map((it) => it.id)).toEqual([y, x]);
+			// API が見せる値（選択肢の順）をそのまま送り返しても変更にならない
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [multi.id]: [y, x] } });
+			// 必須の単一リストの選択肢を消すと画面では未設定。null を送っても変更にならず 400 にもならない
+			await updateCustomField(as(admin), 'ACME', sev, {
+				name: '重要度',
+				items: [{ id: b, name: '低' }]
+			});
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [sev]: null } });
+			expect(await listIssueChanges(as(member), 'ACME', 1)).toEqual([]);
 		});
 	});
 });

@@ -31,6 +31,7 @@ import {
 import {
 	appliesTo,
 	customValueText,
+	visibleCustomValues,
 	parseCustomValue,
 	type CustomFieldDef,
 	type CustomValue,
@@ -603,8 +604,10 @@ function customValuesDelta(
 	input: Record<string, unknown>
 ): CustomValuesPatch {
 	const delta: CustomValuesPatch = {};
+	// 比べる相手は画面・API に出ている値（選択肢の並べ替え・削除を反映したもの）。送られなかったキーは行に残る
+	const shown = visibleCustomValues(fields.customFields, typeId, cur.customValues);
 	for (const { def, value } of parseCustomInput(fields, input)) {
-		const before = cur.customValues[def.id];
+		const before = shown[def.id];
 		if (!appliesTo(def, typeId)) {
 			if (value !== null) throw invalidCustom(def.id, 'この種別の課題には使えないカスタム属性です');
 			continue;

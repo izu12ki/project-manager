@@ -49,7 +49,8 @@ const NOT_IN_LIST_VIEW = [
 	'milestoneId',
 	'reporterId',
 	'estimatedHours',
-	'actualHours'
+	'actualHours',
+	'customValues'
 ];
 
 describe('getIssueListRows', () => {

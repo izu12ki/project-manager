@@ -67,6 +67,7 @@ description: 課題の動きを外部の URL に JSON で送る
     "actualHours": null,
     "categoryIds": [],
     "milestoneId": null,
+    "customFields": { "f1": "i1" },
     "url": "https://.../projects/PROJ/issues/12",
     "updatedAt": "2026-11-29T05:00:00.000Z",
     "description": "ログイン画面を作る"
@@ -77,7 +78,7 @@ description: 課題の動きを外部の URL に JSON で送る
 
 - `id` は出来事ごとの ID です。同じ出来事を複数の Webhook に送るときは同じ値になります。受け取った側で、同じ出来事を 2 回処理しないために使えます。
 - `actor` は操作した人です。
-- `changes`（更新だけ）は、課題の変更履歴と同じものです。`field` は `title`・`description`・`type`・`status`・`resolution`・`priority`・`assignee`・`parent`・`category`・`milestone`・`startDate`・`dueDate`・`estimatedHours`・`actualHours` のどれかで、`from` と `to` は画面に出る名前（ステータス名・担当者名など。予定・実績時間は `2.5 時間` の形）です。本文（`description`）は変更の前後の全文です。
+- `changes`（更新だけ）は、課題の変更履歴と同じものです。`field` は `title`・`description`・`type`・`status`・`resolution`・`priority`・`assignee`・`parent`・`category`・`milestone`・`startDate`・`dueDate`・`estimatedHours`・`actualHours`・`customField` のどれかで、`from` と `to` は画面に出る名前（ステータス名・担当者名など。予定・実績時間は `2.5 時間` の形）です。`customField` には `customFieldId`（属性の ID）と `label`（そのときの属性名）も付き、`from` と `to` は値の文字です（選択肢は名前、複数なら「、」でつなぎます）。課題の `customFields` は、その課題に出す属性の値だけです（属性 ID → 値）。本文（`description`）は変更の前後の全文です。
 - 課題の削除（`issue_deleted`）でも、`issue` には削除した時点の内容が入ります。
 
 コメント（`issue_commented`）では、`issue` に加えて `comment` が入ります。

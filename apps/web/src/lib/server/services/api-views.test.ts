@@ -19,6 +19,12 @@ import {
 	toBulkServiceInput,
 	toServiceInput
 } from './api-views';
+import {
+	createCustomField,
+	deleteCustomField,
+	listCustomFields,
+	updateCustomField
+} from './custom-fields';
 import { createIssue, deleteIssue, listIssueChanges, updateIssue } from './issues';
 
 let db: DB;
@@ -353,5 +359,87 @@ describe('api issues', () => {
 		expect((await getApiIssue(ctx, 'ACME', 1)).dueDate).toBeNull();
 		const changes = await listIssueChanges(ctx, 'ACME', 1);
 		expect(changes.at(-1)?.actorId).toBe(admin.id);
+	});
+});
+
+describe('api custom fields', () => {
+	/** 単一リスト sev（a・b）とテキスト env を作り、選択肢の ID を返す */
+	async function setup() {
+		const admin = await seedUser(db, 'admin');
+		await seedProject(db);
+		const ctx = ctxOf(base, admin);
+		await createCustomField(ctx, 'ACME', {
+			name: '重要度',
+			type: 'select',
+			description: '説明',
+			items: [{ name: 'a' }, { name: 'b' }]
+		});
+		await createCustomField(ctx, 'ACME', { name: '環境', type: 'text' });
+		const [sev, env] = await listCustomFields(ctx, 'ACME');
+		return { ctx, sev, env, a: sev.items[0].id };
+	}
+
+	it('プロジェクトの詳細に customFields（設定の順、type は API の名前）', async () => {
+		const { ctx, sev, env } = await setup();
+		const d = await getProjectDetail(ctx, 'ACME');
+		expect(d.customFields).toEqual([
+			{
+				id: sev.id,
+				name: '重要度',
+				type: 'select',
+				description: '説明',
+				required: false,
+				issueTypeIds: [],
+				items: sev.items
+			},
+			{
+				id: env.id,
+				name: '環境',
+				type: 'text',
+				description: '',
+				required: false,
+				issueTypeIds: [],
+				items: []
+			}
+		]);
+	});
+
+	it('課題の customFields は出す属性だけ。消した選択肢は出ない', async () => {
+		const { ctx, sev, a } = await setup();
+		await createIssue(
+			ctx,
+			'ACME',
+			toServiceInput({ title: 'x', customFields: { [sev.id]: a } }, 'create')
+		);
+		const list = async () => (await listApiIssues(ctx, 'ACME', new URLSearchParams())).items[0];
+		expect((await getApiIssue(ctx, 'ACME', 1)).customFields).toEqual({ [sev.id]: a });
+		expect((await list()).customFields).toEqual({ [sev.id]: a });
+		await updateCustomField(ctx, 'ACME', sev.id, {
+			name: '重要度',
+			items: [{ id: sev.items[1].id, name: 'b' }]
+		});
+		expect((await getApiIssue(ctx, 'ACME', 1)).customFields).toEqual({});
+		expect((await list()).customFields).toEqual({});
+		await deleteCustomField(ctx, 'ACME', sev.id);
+		expect((await getApiIssue(ctx, 'ACME', 1)).customFields).toEqual({});
+	});
+
+	it('PATCH の customFields は送ったキーだけ変える。null で未設定に戻す', async () => {
+		const { ctx, sev, env, a } = await setup();
+		await createIssue(
+			ctx,
+			'ACME',
+			toServiceInput({ title: 'x', customFields: { [sev.id]: a, [env.id]: 'prod' } }, 'create')
+		);
+		await updateIssue(
+			ctx,
+			'ACME',
+			1,
+			toServiceInput({ customFields: { [env.id]: null } }, 'update')
+		);
+		expect((await getApiIssue(ctx, 'ACME', 1)).customFields).toEqual({ [sev.id]: a });
+		await expect(
+			updateIssue(ctx, 'ACME', 1, toServiceInput({ customFields: null }, 'update'))
+		).rejects.toMatchObject({ code: 'validation' });
 	});
 });

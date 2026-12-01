@@ -5,6 +5,7 @@ import type { DB } from '../db';
 import { issue, webhook, type WebhookEventKind } from '../db/schema';
 import { addComment, editComment } from '../services/comments';
 import { bulkCreateIssues, bulkUpdateIssues } from '../services/issue-bulk';
+import { createCustomField, listCustomFields } from '../services/custom-fields';
 import { createIssue, deleteIssue, moveIssue, updateIssue } from '../services/issues';
 import {
 	createTestBase,
@@ -126,6 +127,31 @@ describe('dispatchWebhooks', () => {
 			issue: { key: 'ACME-1', estimatedHours: 4, actualHours: null },
 			changes: [{ field: 'estimatedHours', from: null, to: '4 時間' }]
 		});
+	});
+
+	it('カスタム属性の変更も issue_updated。本文の課題に customFields、changes に customField', async () => {
+		await createCustomField(as(admin), 'ACME', { name: '環境', type: 'text' });
+		const [env] = await listCustomFields(as(admin), 'ACME');
+		await seedIssues('新規', '二件目');
+		await updateIssue(as(member), 'ACME', 1, { customFields: { [env.id]: 'prod' } });
+		await flush();
+		expect(posts).toHaveLength(1);
+		expect(posts[0].body).toMatchObject({
+			event: 'issue_updated',
+			issue: { key: 'ACME-1', customFields: { [env.id]: 'prod' } },
+			changes: [
+				{ field: 'customField', customFieldId: env.id, label: '環境', from: null, to: 'prod' }
+			]
+		});
+		posts.length = 0;
+		await bulkUpdateIssues(
+			as(admin),
+			'ACME',
+			{ items: [{ number: 2, customFields: { [env.id]: 'dev' } }] },
+			{ dryRun: false }
+		);
+		await flush();
+		expect(posts[0].body.items?.[0].issue).toMatchObject({ customFields: { [env.id]: 'dev' } });
 	});
 
 	it('何も変わらない保存では送らない', async () => {

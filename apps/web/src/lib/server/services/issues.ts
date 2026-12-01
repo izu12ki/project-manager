@@ -176,7 +176,9 @@ const listColumns = {
 	reporterId: issue.reporterId,
 	// API の一覧・Webhook・CSV 出力が使う（一覧・カンバン・タイムラインの画面は別の列の組）
 	estimatedHours: issue.estimatedHours,
-	actualHours: issue.actualHours
+	actualHours: issue.actualHours,
+	// API・Webhook・CSV 出力が出す（一覧・カンバン・タイムラインの画面には出さない）
+	customValues: issue.customValues
 };
 
 type IssueListRow = Awaited<ReturnType<typeof issueListQuery>>[number];

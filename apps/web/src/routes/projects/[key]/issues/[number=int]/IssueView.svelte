@@ -59,7 +59,11 @@
 		formatDateTime,
 		milestoneLabel
 	} from '#lib/labels.ts';
-	import { customFieldsFromForm, visibleCustomValues } from '#lib/custom-fields.ts';
+	import {
+		changedCustomFields,
+		customFieldsFromForm,
+		visibleCustomValues
+	} from '#lib/custom-fields.ts';
 	import { toggleReactionIn } from '#lib/reactions.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import {
@@ -324,30 +328,12 @@
 			e.formData.delete(key);
 			stripped.append(key, value);
 		}
-		const inputs = customFieldsFromForm(stripped);
-		const changed: Record<string, string | string[] | null> = {};
-		for (const [id, input] of Object.entries(inputs)) {
-			const def = detail.customFields.find((d) => d.id === id);
-			if (!def) continue;
-			const current = customValues[id];
-			if (Array.isArray(input)) {
-				const before =
-					current === undefined ? [] : Array.isArray(current) ? current : [String(current)];
-				if (input.length === before.length && input.every((x) => before.includes(x))) continue;
-				changed[id] = input.length > 0 ? input : null;
-			} else {
-				const before = current === undefined ? '' : String(current);
-				// 数値は書き方（1.50 と 1.5）が違っても同じ値なら変えていない
-				const same =
-					input === before ||
-					(def.type === 'number' &&
-						input.trim() !== '' &&
-						before !== '' &&
-						Number(input) === Number(before));
-				if (same) continue;
-				changed[id] = input.trim() === '' ? null : input;
-			}
-		}
+		const changed = changedCustomFields(
+			detail.customFields,
+			selectedTypeId,
+			customValues,
+			customFieldsFromForm(stripped)
+		);
 		const customName = customFieldsName;
 		if (Object.keys(changed).length > 0) e.formData.set(customName, JSON.stringify(changed));
 		else e.formData.delete(customName);

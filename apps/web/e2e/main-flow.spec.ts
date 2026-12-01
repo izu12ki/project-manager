@@ -1406,9 +1406,36 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.goto(customIssueUrl);
 	await expect(page.getByLabel('重要度').locator('option:checked')).toHaveText('最優先');
 
+	// 種別を変えると、元の種別だけの属性の値は隠れるだけで消えず、変えた保存はエラーにならない
+	await page.goto('/projects/ACME/settings');
+	await page.locator('#cf-name').fill('バグ専用');
+	await page.getByRole('checkbox', { name: 'バグ', exact: true }).first().check();
+	await page
+		.locator('form[action="?/addCustomField"]')
+		.getByRole('button', { name: '追加', exact: true })
+		.click();
+	await expect(page.getByRole('list', { name: 'カスタム属性の一覧' })).toContainText('バグ専用');
+	await page.goto(customIssueUrl);
+	await page.getByLabel('種別').selectOption({ label: 'バグ' });
+	// 種別は選んだ時点で保存される
+	await expect(page.getByText('保存しました').first()).toBeVisible();
+	await page.getByLabel('バグ専用').fill('再現手順あり');
+	await page.getByRole('button', { name: '保存', exact: true }).first().click();
+	await expect(page.getByText('保存しました').first()).toBeVisible();
+	await page.reload();
+	await expect(page.getByLabel('バグ専用')).toHaveValue('再現手順あり');
+	await page.getByLabel('種別').selectOption({ label: 'タスク' });
+	await expect(page.getByLabel('バグ専用')).toHaveCount(0);
+	await expect(page.getByText('この種別の課題には使えないカスタム属性です')).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByLabel('種別').locator('option:checked')).toHaveText('タスク');
+	await expect(page.getByLabel('バグ専用')).toHaveCount(0);
+	await page.getByLabel('種別').selectOption({ label: 'バグ' });
+	await expect(page.getByLabel('バグ専用')).toHaveValue('再現手順あり');
+
 	// 後の手順に影響しないよう、属性を消す
 	await page.goto('/projects/ACME/settings');
-	for (const name of ['重要度', '確認項目']) {
+	for (const name of ['重要度', '確認項目', 'バグ専用']) {
 		await fieldList
 			.getByRole('listitem')
 			.filter({ hasText: name })

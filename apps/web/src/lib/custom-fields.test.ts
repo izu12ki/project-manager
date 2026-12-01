@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	appliesTo,
+	changedCustomFields,
 	customFieldsFromForm,
 	customValueCsv,
 	customValueText,
@@ -158,4 +159,29 @@ it('isReservedFieldName: CSV の決まった列とコメントN', () => {
 	expect(isReservedFieldName('件名')).toBe(true);
 	expect(isReservedFieldName('コメント3')).toBe(true);
 	expect(isReservedFieldName('発生環境')).toBe(false);
+});
+
+describe('changedCustomFields', () => {
+	const only = (id: string, issueTypeIds: string[]): CustomFieldDef => ({
+		id,
+		name: id,
+		type: 'text',
+		description: '',
+		required: false,
+		issueTypeIds,
+		items: []
+	});
+	const defs = [only('a', ['A']), only('b', [])];
+
+	it('変えた属性だけを返し、空は null にする', () => {
+		expect(changedCustomFields(defs, 'A', { a: 'x', b: 'y' }, { a: 'x', b: '' })).toEqual({
+			b: null
+		});
+	});
+
+	it('その種別に出さない属性は、古い欄の入力が残っていても送らない（種別を変えて保存できる）', () => {
+		// 種別 A の課題で、A だけの欄に値がある。種別 B を選んだ直後は欄がまだ画面にある
+		expect(changedCustomFields(defs, 'B', { b: 'y' }, { a: 'x', b: 'y' })).toEqual({});
+		expect(changedCustomFields(defs, 'B', {}, { a: 'new' })).toEqual({});
+	});
 });

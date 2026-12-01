@@ -230,3 +230,39 @@ export function customFieldsFromForm(fd: FormData): Record<string, string | stri
 	}
 	return out;
 }
+
+/**
+ * 画面の入力（customFieldsFromForm）のうち、今の値（visibleCustomValues）から変わった属性だけを { 属性ID: 値 | null } にする。
+ * その種別に出さない属性・知らない属性は、入力が残っていても（種別の変更直後は古い欄がまだ画面にある）送らない。
+ * 空は null（未設定に戻す）
+ */
+export function changedCustomFields(
+	defs: CustomFieldDef[],
+	typeId: string | null,
+	current: CustomValues,
+	inputs: Record<string, string | string[]>
+): Record<string, string | string[] | null> {
+	const changed: Record<string, string | string[] | null> = {};
+	for (const [id, input] of Object.entries(inputs)) {
+		const def = defs.find((d) => d.id === id);
+		if (!def || !appliesTo(def, typeId)) continue;
+		const now = current[id];
+		if (Array.isArray(input)) {
+			const before = now === undefined ? [] : Array.isArray(now) ? now : [String(now)];
+			if (input.length === before.length && input.every((x) => before.includes(x))) continue;
+			changed[id] = input.length > 0 ? input : null;
+		} else {
+			const before = now === undefined ? '' : String(now);
+			// 数値は書き方（1.50 と 1.5）が違っても同じ値なら変えていない
+			const same =
+				input === before ||
+				(def.type === 'number' &&
+					input.trim() !== '' &&
+					before !== '' &&
+					Number(input) === Number(before));
+			if (same) continue;
+			changed[id] = input.trim() === '' ? null : input;
+		}
+	}
+	return changed;
+}

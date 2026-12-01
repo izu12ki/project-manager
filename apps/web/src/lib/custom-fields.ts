@@ -1,7 +1,7 @@
 // カスタム属性（Backlog の「カスタム属性」）の値の決まり。画面・API・Webhook・CSV で共有する。
 // Svelte と $lib/server を import しない（ブラウザと Node のテストからも使う）
 import { toIsoDate } from '#lib/backlog-issues.ts';
-import { BACKLOG_EXPORT_COLUMNS } from '#lib/backlog-csv-export.ts';
+import { BACKLOG_EXPORT_COLUMNS } from '#lib/backlog-export-columns.ts';
 
 export const CUSTOM_FIELD_TYPES = [
 	'text',
@@ -205,7 +205,8 @@ export function parseCustomValueCsv(def: CustomFieldDef, cell: string): CustomVa
 			if (!item) return null;
 			ids.push(item.id);
 		}
-		raw = ids;
+		// 単一の形式は配列を受けないので、ID 1 つの文字列にする
+		raw = isMulti(def.type) ? ids : (ids[0] ?? '');
 	} else if (def.type === 'date') {
 		raw = toIsoDate(cell);
 	} else {

@@ -130,6 +130,8 @@ describe('CSV', () => {
 	it('parseCustomValueCsv: 「A, B」は読み、選択肢にない名前・1,000・3h・空白だけは null', () => {
 		expect(parseCustomValueCsv(def({ type: 'multiSelect', items }), '高, 低')).toEqual(['a', 'b']);
 		expect(parseCustomValueCsv(def({ type: 'select', items }), '中')).toBeNull();
+		expect(parseCustomValueCsv(def({ type: 'select', items }), ' 高 ')).toBe('a');
+		expect(parseCustomValueCsv(def({ type: 'radio', items }), '低')).toBe('b');
 		expect(parseCustomValueCsv(def({ type: 'multiSelect', items }), '高, 中')).toBeNull();
 		expect(parseCustomValueCsv(def({ type: 'number' }), '1,000')).toBeNull();
 		expect(parseCustomValueCsv(def({ type: 'number' }), '3h')).toBeNull();

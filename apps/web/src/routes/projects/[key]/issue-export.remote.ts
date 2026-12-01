@@ -4,6 +4,7 @@ import { EXPORT_ISSUE_CHUNK } from '#lib/issue-export.ts';
 import { remoteContext, runCommand } from '#lib/server/remote-helpers.ts';
 import {
 	getExportComments,
+	getExportCustomFields,
 	getExportIssues,
 	listExportIssueIds
 } from '#lib/server/services/issue-export.ts';
@@ -32,4 +33,9 @@ export const exportComments = command(
 		offset: Offset
 	}),
 	({ key, ids, offset }) => runCommand(() => getExportComments(remoteContext(), key, ids, offset))
+);
+
+/** CSV に付けるカスタム属性の定義。出力の最初に 1 回だけ呼ぶ */
+export const exportCustomFields = command(v.object({ key: v.string() }), ({ key }) =>
+	runCommand(() => getExportCustomFields(remoteContext(), key))
 );

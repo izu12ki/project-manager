@@ -245,6 +245,10 @@
 </div>
 
 <style>
+	/* 親は grid。min-width を 0 にしないと、一覧の行の最小幅（種別名・矢印・削除）で列が広がり、狭い画面で横にはみ出す */
+	.card {
+		min-width: 0;
+	}
 	.list {
 		margin: 0;
 		padding: 0;

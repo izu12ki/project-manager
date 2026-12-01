@@ -18,10 +18,8 @@
 		/** 今の値（visibleCustomValues の結果）。起票では {} */
 		values: CustomValues;
 		disabled: boolean;
-		/** 属性フォーム（form 属性）。フォームの中に置くときは不要（複数リストの欄は form 属性を持てない） */
-		form?: string;
 	}
-	let { defs, typeId, values, disabled, form }: Props = $props();
+	let { defs, typeId, values, disabled }: Props = $props();
 
 	const shownDefs = $derived(defs.filter((d) => appliesTo(d, typeId)));
 	const idsOf = (v: CustomValue | undefined): string[] =>
@@ -52,7 +50,6 @@
 					aria-required={def.required || undefined}
 					aria-describedby={def.description ? `${id}-hint` : undefined}
 					{disabled}
-					{form}
 				/>
 			{:else if def.type === 'textarea'}
 				<textarea
@@ -64,8 +61,7 @@
 					maxlength={10000}
 					aria-required={def.required || undefined}
 					aria-describedby={def.description ? `${id}-hint` : undefined}
-					{disabled}
-					{form}></textarea>
+					{disabled}></textarea>
 			{:else if def.type === 'number'}
 				<input
 					class="input"
@@ -78,7 +74,6 @@
 					aria-required={def.required || undefined}
 					aria-describedby={def.description ? `${id}-hint` : undefined}
 					{disabled}
-					{form}
 				/>
 			{:else if def.type === 'date'}
 				<input
@@ -90,7 +85,6 @@
 					aria-required={def.required || undefined}
 					aria-describedby={def.description ? `${id}-hint` : undefined}
 					{disabled}
-					{form}
 				/>
 			{:else if def.type === 'select'}
 				<select
@@ -101,7 +95,6 @@
 					aria-required={def.required || undefined}
 					aria-describedby={def.description ? `${id}-hint` : undefined}
 					{disabled}
-					{form}
 				>
 					<option value="">未設定</option>
 					{#each def.items as it (it.id)}
@@ -123,7 +116,6 @@
 							value=""
 							checked={value === undefined}
 							{disabled}
-							{form}
 						/>
 						未設定
 					</label>
@@ -135,7 +127,6 @@
 								value={it.id}
 								checked={textOf(value) === it.id}
 								{disabled}
-								{form}
 							/>
 							{it.name}
 						</label>
@@ -143,7 +134,7 @@
 				</div>
 			{:else if def.type === 'checkbox'}
 				<!-- 全部外したときも送るための空の値（サービス側で除く） -->
-				{#if !disabled}<input type="hidden" name={`cfm:${def.id}`} value="" {form} />{/if}
+				{#if !disabled}<input type="hidden" name={`cfm:${def.id}`} value="" />{/if}
 				<div
 					class="choices"
 					role="group"
@@ -158,7 +149,6 @@
 								value={it.id}
 								checked={idsOf(value).includes(it.id)}
 								{disabled}
-								{form}
 							/>
 							{it.name}
 						</label>

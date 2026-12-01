@@ -15,6 +15,7 @@
 		UsersRound
 	} from '@lucide/svelte';
 	import CustomFieldInputs from '#lib/components/CustomFieldInputs.svelte';
+	import { appliesTo } from '#lib/custom-fields.ts';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
 	import MarkdownEditor from '#lib/components/MarkdownEditor.svelte';
@@ -237,7 +238,7 @@
 				</div>
 			</div>
 			<!-- 選んだ種別に出すカスタム属性 -->
-			{#if data.customFields.length > 0}
+			{#if data.customFields.some((d) => appliesTo(d, typeId ?? null))}
 				<div class="prop-list prop-list-wide">
 					<CustomFieldInputs
 						defs={data.customFields}

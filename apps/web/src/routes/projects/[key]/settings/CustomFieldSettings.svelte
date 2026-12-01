@@ -50,6 +50,9 @@
 			.filter((t) => ids.includes(t.id))
 			.map((t) => t.name)
 			.join('・');
+	/** 種別を絞っているのに、選んでいた種別がすべて削除されている（どの課題にも出ない） */
+	const noLiveType = (f: CustomFieldDef) =>
+		f.issueTypeIds.length > 0 && typeNames(f.issueTypeIds) === '';
 </script>
 
 {#snippet issueTypeChecks(selected: string[], idPrefix: string)}
@@ -130,6 +133,11 @@
 									/>
 								</div>
 								{@render requiredCheck(f.required)}
+								{#if noLiveType(f)}
+									<p class="warn text-[0.8125rem]">
+										選んでいた種別はすべて削除されています。このまま保存すると、すべての課題に出ます
+									</p>
+								{/if}
 								{@render issueTypeChecks(f.issueTypeIds, `cf-type-${f.id}`)}
 								{#if hasItems(f.type)}
 									<!-- 保存後はサーバーの選択肢（新しい id）で作り直す。古い行のまま保存すると id が空で送られ、課題の値が外れる -->
@@ -145,9 +153,9 @@
 					{:else}
 						<span class="min-w-0 flex-1 truncate">{f.name}</span>
 					{/if}
-					<span class="row-meta text-[0.8125rem] text-muted-foreground">
+					<span class="row-meta min-w-0 shrink truncate text-[0.8125rem] text-muted-foreground">
 						{CUSTOM_FIELD_TYPE_LABEL[f.type]}{f.required ? ' · 必須' : ''}{f.issueTypeIds.length > 0
-							? ` · ${typeNames(f.issueTypeIds)}`
+							? ` · ${noLiveType(f) ? '出す種別なし（削除済み）' : typeNames(f.issueTypeIds)}`
 							: ''}
 					</span>
 					{#if writable}
@@ -249,6 +257,25 @@
 		.add-head {
 			grid-template-columns: minmax(0, 1fr);
 		}
+	}
+	/* 課題種別の行（+page.svelte）と同じ見た目。親の scoped CSS は子に届かないので、ここにも持つ */
+	.option-row {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		padding: 6px 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.option-row:has(details[open]) {
+		align-items: flex-start;
+	}
+	.option-row:has(details[open]) :global(.row-icon),
+	.option-row:has(details[open]) .row-meta {
+		margin-top: 10px;
+	}
+	.warn {
+		color: var(--destructive);
 	}
 	.edit {
 		flex: 1;

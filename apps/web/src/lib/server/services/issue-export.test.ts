@@ -82,7 +82,9 @@ describe('issue-export', () => {
 			typeId: bugType.id,
 			priority: 'high',
 			startDate: '2026-11-01',
-			dueDate: '2099-11-30'
+			dueDate: '2099-11-30',
+			estimatedHours: 3,
+			actualHours: 2.5
 		});
 		await createIssue(as(guest), 'ACME', {
 			title: '一覧の表示',
@@ -203,6 +205,8 @@ describe('issue-export', () => {
 				parentNumber: null,
 				startDate: '2026-11-01',
 				dueDate: '2099-11-30',
+				estimatedHours: 3,
+				actualHours: 2.5,
 				attachmentCount: 2,
 				commentCount: 2
 			});
@@ -214,6 +218,8 @@ describe('issue-export', () => {
 				parentNumber: 1,
 				typeId: null,
 				typeName: null,
+				estimatedHours: null,
+				actualHours: null,
 				attachmentCount: 0,
 				commentCount: 0
 			});

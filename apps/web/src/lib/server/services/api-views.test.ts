@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { HOURS_MESSAGE } from '#lib/hours.ts';
 import type { DB } from '../db';
 import { category, milestone } from '../db/schema';
 import {
@@ -302,6 +303,45 @@ describe('api issues', () => {
 		expect(() => toBulkServiceInput({ items: [{ number: 1 }] }, 'create')).toThrowError(
 			expect.objectContaining({ fields: { 'items.0.number': ['不明な項目です'] } })
 		);
+	});
+
+	it('課題の応答に estimatedHours・actualHours。PATCH の null で未設定に戻す', async () => {
+		const admin = await seedUser(db, 'admin');
+		await seedProject(db);
+		const ctx = ctxOf(base, admin);
+		await createIssue(ctx, 'ACME', toServiceInput({ title: 'a', estimatedHours: 3 }, 'create'));
+		expect(await getApiIssue(ctx, 'ACME', 1)).toMatchObject({
+			estimatedHours: 3,
+			actualHours: null
+		});
+		expect((await listApiIssues(ctx, 'ACME', new URLSearchParams())).items[0]).toMatchObject({
+			estimatedHours: 3,
+			actualHours: null
+		});
+		await updateIssue(
+			ctx,
+			'ACME',
+			1,
+			toServiceInput({ estimatedHours: null, actualHours: 1.5 }, 'update')
+		);
+		expect(await getApiIssue(ctx, 'ACME', 1)).toMatchObject({
+			estimatedHours: null,
+			actualHours: 1.5
+		});
+		expect(() =>
+			toBulkServiceInput({ items: [{ number: 1, actualHours: 1 }] }, 'bulkUpdate')
+		).not.toThrow();
+	});
+
+	it('空白だけの estimatedHours は 400 で、値は消えない', async () => {
+		const admin = await seedUser(db, 'admin');
+		await seedProject(db);
+		const ctx = ctxOf(base, admin);
+		await createIssue(ctx, 'ACME', { title: 'a', estimatedHours: 3 });
+		await expect(
+			updateIssue(ctx, 'ACME', 1, toServiceInput({ estimatedHours: '  ' }, 'update'))
+		).rejects.toMatchObject({ code: 'validation', fields: { estimatedHours: [HOURS_MESSAGE] } });
+		expect((await getApiIssue(ctx, 'ACME', 1)).estimatedHours).toBe(3);
 	});
 
 	it('PATCH で dueDate: null を送ると期限が空になり、変更履歴の actor がキーの持ち主', async () => {

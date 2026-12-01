@@ -137,7 +137,10 @@ export const saveIssue = form(
 		categoryIds: v.optional(v.array(v.string())),
 		milestoneId: opt,
 		startDate: opt,
-		dueDate: opt
+		dueDate: opt,
+		// 文字列のまま送る（数のフィールドにすると空欄が undefined になり、消して保存できない）
+		estimatedHours: opt,
+		actualHours: opt
 	}),
 	({ key, number, ...input }) =>
 		runForm(async () => {

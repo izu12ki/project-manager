@@ -539,6 +539,22 @@
 	.prop-list-wide .input[type='date'] {
 		width: 160px;
 	}
+	/* 予定・実績時間の欄（数と「時間」） */
+	.hours-field {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--muted-foreground);
+	}
+	.hours-field .input {
+		flex: 1 1 auto;
+		min-width: 0;
+		max-width: 7.5rem;
+	}
+	.hours-field > span {
+		flex-shrink: 0;
+		white-space: nowrap;
+	}
 
 	/* pills & avatars */
 	.pill {

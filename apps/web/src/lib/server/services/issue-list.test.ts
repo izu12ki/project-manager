@@ -47,7 +47,9 @@ const NOT_IN_LIST_VIEW = [
 	'parentId',
 	'categoryIds',
 	'milestoneId',
-	'reporterId'
+	'reporterId',
+	'estimatedHours',
+	'actualHours'
 ];
 
 describe('getIssueListRows', () => {

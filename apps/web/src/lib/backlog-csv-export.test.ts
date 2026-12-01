@@ -39,6 +39,8 @@ function issue(over: Partial<ExportIssue> = {}): ExportIssue {
 		parentNumber: 3,
 		startDate: '2026-12-01',
 		dueDate: '2026-12-24',
+		estimatedHours: 3,
+		actualHours: 2.5,
 		createdAt: new Date(2026, 10, 29, 9, 5),
 		updatedAt: new Date(2026, 10, 30, 18, 0),
 		attachmentCount: 2,
@@ -120,8 +122,8 @@ describe('backlogExportCsv', () => {
 			親課題キー: 'ACME-3',
 			開始日: '2026/12/01',
 			期限日: '2026/12/24',
-			予定時間: '',
-			実績時間: '',
+			予定時間: '3',
+			実績時間: '2.5',
 			更新者ID: '',
 			更新者: '',
 			更新日: '2026/11/30 18:00',
@@ -147,6 +149,8 @@ describe('backlogExportCsv', () => {
 						parentNumber: null,
 						startDate: null,
 						dueDate: null,
+						estimatedHours: null,
+						actualHours: null,
 						attachmentCount: 0
 					})
 				],
@@ -169,6 +173,8 @@ describe('backlogExportCsv', () => {
 			親課題キー: '',
 			開始日: '',
 			期限日: '',
+			予定時間: '',
+			実績時間: '',
 			添付: '0'
 		});
 	});
@@ -264,6 +270,8 @@ describe('backlogExportCsv', () => {
 			updatedAt: toEpoch('2026/11/30 18:00'),
 			startDate: '2026-12-01',
 			dueDate: '2026-12-24',
+			estimatedHours: '3',
+			actualHours: '2.5',
 			attachments: 2,
 			extra: []
 		});

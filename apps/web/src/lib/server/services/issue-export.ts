@@ -179,6 +179,8 @@ export async function getExportIssues(
 		parentNumber: r.parentNumber,
 		startDate: r.startDate,
 		dueDate: r.dueDate,
+		estimatedHours: r.estimatedHours,
+		actualHours: r.actualHours,
 		createdAt: r.createdAt,
 		updatedAt: r.updatedAt,
 		attachmentCount: r.attachmentCount,

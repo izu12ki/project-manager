@@ -77,6 +77,8 @@ export type ApiIssue = {
 	parentNumber: number | null;
 	startDate: string | null;
 	dueDate: string | null;
+	estimatedHours: number | null;
+	actualHours: number | null;
 	categoryIds: string[];
 	milestoneId: string | null;
 	url: string;
@@ -94,6 +96,8 @@ type IssueSource = {
 	parentNumber: number | null;
 	startDate: string | null;
 	dueDate: string | null;
+	estimatedHours: number | null;
+	actualHours: number | null;
 	categoryIds: string[];
 	milestoneId: string | null;
 	updatedAt: Date;
@@ -112,6 +116,8 @@ export function apiIssue(ctx: AppContext, projectKey: string, i: IssueSource): A
 		parentNumber: i.parentNumber,
 		startDate: i.startDate,
 		dueDate: i.dueDate,
+		estimatedHours: i.estimatedHours,
+		actualHours: i.actualHours,
 		categoryIds: i.categoryIds,
 		milestoneId: i.milestoneId,
 		url: `${projectUrl(ctx, projectKey)}/issues/${i.number}`,
@@ -278,6 +284,8 @@ const CREATE_KEYS = [
 	'parentNumber',
 	'startDate',
 	'dueDate',
+	'estimatedHours',
+	'actualHours',
 	'categoryIds',
 	'milestoneId'
 ];

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { HOURS_MESSAGE } from '#lib/hours.ts';
 import { mentionToken } from '#lib/mentions.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
@@ -75,6 +76,19 @@ describe('issue-bulk', () => {
 		expect((await getIssue(as(admin), 'ACME', 1)).issue.categoryIds).toEqual([a.id]);
 		await update([{ number: 1, categoryIds: [b.id, a.id] }]);
 		expect((await getIssue(as(admin), 'ACME', 1)).issue.categoryIds).toEqual([a.id, b.id]);
+	});
+
+	it('一括起票・一括更新で予定・実績時間を指定できる', async () => {
+		await create([{ title: 'a', estimatedHours: 2 }]);
+		await update([{ number: 1, actualHours: 0.5 }]);
+		expect((await getIssue(as(admin), 'ACME', 1)).issue).toMatchObject({
+			estimatedHours: 2,
+			actualHours: 0.5
+		});
+		await expect(update([{ number: 1, actualHours: -1 }])).rejects.toMatchObject({
+			code: 'validation',
+			fields: { 'items.0.actualHours': [HOURS_MESSAGE] }
+		});
 	});
 
 	it('2 件目のタイトルが空なら 400、fields に items.1.title があり、課題は 1 件も増えず nextIssueNumber も変わらない', async () => {

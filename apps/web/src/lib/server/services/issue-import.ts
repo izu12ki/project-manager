@@ -12,6 +12,7 @@ import {
 	type BacklogIssueRow,
 	type IssueImportResult
 } from '#lib/backlog-issues.ts';
+import { parseHours } from '#lib/hours.ts';
 import { INITIAL_STATUS, RESOLUTION_LABEL, type Resolution } from '#lib/labels.ts';
 import { authorize, type Role } from '../authz';
 import type { AppContext } from '../context';
@@ -191,6 +192,9 @@ const noteItem = (label: string, value: string) =>
 /** 本文・コメントの先頭に残す元の名前 */
 export const originalName = (name: string) => `（Backlog: ${name}）`;
 
+/** 値があるのに予定・実績時間として読めない（項目に入らない）か */
+const unreadHours = (s: string) => s !== '' && parseHours(s) === null;
+
 /** 取り込んだ課題の本文。登録者を対応付けられなかったときは先頭に元の名前、末尾に移行情報を残す */
 export function composeDescription(
 	r: BacklogIssueRow,
@@ -204,8 +208,9 @@ export function composeDescription(
 		o.parentKey && `- 親課題（Backlog）: ${o.parentKey}`,
 		r.milestones.length > 1 && `- マイルストーン（Backlog）: ${r.milestones.slice(1).join('、')}`,
 		r.version && `- 発生バージョン: ${r.version}`,
-		r.estimatedHours && `- 予定時間: ${r.estimatedHours}`,
-		r.actualHours && `- 実績時間: ${r.actualHours}`,
+		// 時間は項目に入れる。数として読めない値だけ文字で残す
+		unreadHours(r.estimatedHours) && `- 予定時間: ${r.estimatedHours}`,
+		unreadHours(r.actualHours) && `- 実績時間: ${r.actualHours}`,
 		resolutionNote && `- 完了理由（Backlog）: ${r.resolution}`,
 		r.attachments > 0 && `- 添付ファイル: ${r.attachments} 件（移行していません）`,
 		...r.extra.map((x) => noteItem(x.name, x.value))
@@ -650,6 +655,8 @@ export async function importIssues(
 			reporterId: reporter ?? UNKNOWN_USER_ID,
 			startDate: r.startDate || null,
 			dueDate: r.dueDate || null,
+			estimatedHours: parseHours(r.estimatedHours),
+			actualHours: parseHours(r.actualHours),
 			categoryIds: categoryIdsValue(p.id, it.categoryIds),
 			milestoneId: it.milestoneId,
 			backlogKey: r.key,

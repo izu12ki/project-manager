@@ -23,12 +23,14 @@
 		CornerLeftUp,
 		Eye,
 		Flag,
+		Hourglass,
 		ListTree,
 		Milestone,
 		Paperclip,
 		Pencil,
 		Plus,
 		Tag,
+		Timer,
 		Trash2,
 		UsersRound,
 		X
@@ -236,7 +238,9 @@
 		parentNumber: issue.parent ? String(issue.parent.number) : '',
 		milestoneId: issue.milestoneId ?? '',
 		startDate: issue.startDate ?? '',
-		dueDate: issue.dueDate ?? ''
+		dueDate: issue.dueDate ?? '',
+		estimatedHours: issue.estimatedHours === null ? '' : String(issue.estimatedHours),
+		actualHours: issue.actualHours === null ? '' : String(issue.actualHours)
 	});
 	const perms = $derived(detail.perms);
 	// ウォッチの付け外しの結果。課題の詳細は取り直さない（本文の HTML をサーバーで作り直さないため）。
@@ -513,6 +517,43 @@
 					{...save.fields.dueDate.as('date', shown.dueDate)}
 					disabled={!perms.edit}
 				/>
+			</div>
+			<!-- step="any": 矢印キーは 1 時間ずつ、小数（0.25 など）も入力できる。step="1" だと小数の値で属性フォーム全体を送れなくなる -->
+			<div class="prop-row">
+				<label for="issue-estimated-hours">
+					<Hourglass style="--c: var(--c-violet)" />予定時間
+				</label>
+				<div class="hours-field">
+					<input
+						class="input"
+						id="issue-estimated-hours"
+						{...save.fields.estimatedHours.as('text', shown.estimatedHours)}
+						type="number"
+						inputmode="decimal"
+						min="0"
+						max="9999.99"
+						step="any"
+						disabled={!perms.edit}
+					/>
+					<span>時間</span>
+				</div>
+			</div>
+			<div class="prop-row">
+				<label for="issue-actual-hours"><Timer style="--c: var(--c-blue)" />実績時間</label>
+				<div class="hours-field">
+					<input
+						class="input"
+						id="issue-actual-hours"
+						{...save.fields.actualHours.as('text', shown.actualHours)}
+						type="number"
+						inputmode="decimal"
+						min="0"
+						max="9999.99"
+						step="any"
+						disabled={!perms.edit}
+					/>
+					<span>時間</span>
+				</div>
 			</div>
 		</div>
 		{#if canSave || perms.edit}

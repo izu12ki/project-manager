@@ -22,7 +22,12 @@ import { cachedRead } from '../db/cached-read';
 import { category, comment, issue, issueType, milestone, user } from '../db/schema';
 import { AppError } from '../errors';
 import type { IssueEvent } from '../notifications';
-import { DateOrEmptySchema as DateOrEmpty, emptyToNull, parse } from '../validation';
+import {
+	DateOrEmptySchema as DateOrEmpty,
+	emptyToNull,
+	HoursOrEmptySchema as HoursOrEmpty,
+	parse
+} from '../validation';
 import { webhooksQuery } from '../webhooks/query';
 import { issueRowRead } from './issue-detail';
 import {
@@ -431,6 +436,8 @@ const CreateInput = v.object({
 	priority: v.optional(v.picklist(PRIORITIES), 'none'),
 	startDate: v.optional(DateOrEmpty),
 	dueDate: v.optional(DateOrEmpty),
+	estimatedHours: v.optional(HoursOrEmpty),
+	actualHours: v.optional(HoursOrEmpty),
 	assigneeIds: v.optional(AssigneeIdsSchema, []),
 	parentNumber: v.optional(ParentSchema),
 	categoryIds: v.optional(CategoryIdsSchema, []),
@@ -445,6 +452,8 @@ const UpdateInput = v.object({
 	priority: v.optional(v.picklist(PRIORITIES)),
 	startDate: v.optional(DateOrEmpty),
 	dueDate: v.optional(DateOrEmpty),
+	estimatedHours: v.optional(HoursOrEmpty),
+	actualHours: v.optional(HoursOrEmpty),
 	status: v.optional(StatusSchema),
 	assigneeIds: v.optional(AssigneeIdsSchema),
 	parentNumber: v.optional(ParentSchema),
@@ -571,6 +580,8 @@ export function prepareCreate(actor: Actor, fields: FieldSets, input: unknown): 
 		priority: data.priority,
 		startDate,
 		dueDate,
+		estimatedHours: data.estimatedHours ?? null,
+		actualHours: data.actualHours ?? null,
 		assigneeIds,
 		parentId,
 		categoryIds: inCategoryOrder(fields, data.categoryIds),
@@ -607,6 +618,10 @@ export function preparePatch(
 	if (data.priority !== undefined && data.priority !== cur.priority) patch.priority = data.priority;
 	if (startDate !== undefined && startDate !== cur.startDate) patch.startDate = startDate;
 	if (dueDate !== undefined && dueDate !== cur.dueDate) patch.dueDate = dueDate;
+	const { estimatedHours, actualHours } = data;
+	if (estimatedHours !== undefined && estimatedHours !== cur.estimatedHours)
+		patch.estimatedHours = estimatedHours;
+	if (actualHours !== undefined && actualHours !== cur.actualHours) patch.actualHours = actualHours;
 	if (data.categoryIds !== undefined && !sameIdSet(data.categoryIds, cur.categoryIds))
 		patch.categoryIds = data.categoryIds;
 	if (milestoneId !== undefined && milestoneId !== cur.milestoneId) patch.milestoneId = milestoneId;
@@ -796,6 +811,11 @@ export function describeChanges(
 		);
 	if (patch.startDate !== undefined) add('startDate', cur.startDate, patch.startDate);
 	if (patch.dueDate !== undefined) add('dueDate', cur.dueDate, patch.dueDate);
+	const hours = (n: number | null | undefined) => (n == null ? null : `${n} 時間`);
+	if (patch.estimatedHours !== undefined)
+		add('estimatedHours', hours(cur.estimatedHours), hours(patch.estimatedHours));
+	if (patch.actualHours !== undefined)
+		add('actualHours', hours(cur.actualHours), hours(patch.actualHours));
 	return changes;
 }
 

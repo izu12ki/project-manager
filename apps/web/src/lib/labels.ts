@@ -202,7 +202,9 @@ export const ISSUE_CHANGE_FIELDS = [
 	'category',
 	'milestone',
 	'startDate',
-	'dueDate'
+	'dueDate',
+	'estimatedHours',
+	'actualHours'
 ] as const;
 export type IssueChangeField = (typeof ISSUE_CHANGE_FIELDS)[number];
 /** from / to は変更時点の表示名（後で名前が変わったり削除されたりしても当時のまま出す）。本文は変更前後の全文 */
@@ -220,5 +222,7 @@ export const ISSUE_CHANGE_FIELD_LABEL: Record<IssueChangeField, string> = {
 	category: 'カテゴリー',
 	milestone: 'マイルストーン',
 	startDate: '開始日',
-	dueDate: '期限日'
+	dueDate: '期限日',
+	estimatedHours: '予定時間',
+	actualHours: '実績時間'
 };

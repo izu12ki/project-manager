@@ -895,7 +895,7 @@
 										</div>
 									</div>
 									<ul class="change-list">
-										{#each h.changes as ch (ch.field)}
+										{#each h.changes as ch (ch.customFieldId ?? ch.field)}
 											<li class:full={ch.field === 'description'}>
 												{#if ch.field === 'description' && ch.from !== null && ch.to !== null}
 													{@const before = ch.from}

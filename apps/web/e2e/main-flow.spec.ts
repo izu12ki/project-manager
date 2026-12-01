@@ -1373,16 +1373,20 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	// 詳細でチェックボックスを入れて保存 → 再読み込みでも残り、変更履歴に出る
 	await page.getByRole('checkbox', { name: '表示' }).check();
 	await page.getByRole('checkbox', { name: '印刷' }).check();
+	// 属性を 2 つ同時に変えても、履歴の行が重複キーで壊れない
+	await page.getByLabel('重要度').selectOption({ label: '低' });
 	await page.getByRole('button', { name: '保存', exact: true }).first().click();
 	await expect(page.getByText('保存しました')).toBeVisible();
 	await page.reload();
 	await expect(page.getByRole('checkbox', { name: '表示' })).toBeChecked();
 	await expect(page.getByRole('checkbox', { name: '印刷' })).toBeChecked();
 	await expect(page.locator('.change-field', { hasText: '確認項目' })).toBeVisible();
+	await expect(page.locator('.change-field', { hasText: '重要度' })).toBeVisible();
 
 	// 全部外して保存 → 再読み込みで外れている（空の hidden で送る）
 	await page.getByRole('checkbox', { name: '表示' }).uncheck();
 	await page.getByRole('checkbox', { name: '印刷' }).uncheck();
+	await page.getByLabel('重要度').selectOption({ label: '高' });
 	await page.getByRole('button', { name: '保存', exact: true }).first().click();
 	await expect(page.getByText('保存しました').first()).toBeVisible();
 	await page.reload();

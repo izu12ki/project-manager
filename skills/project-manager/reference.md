@@ -319,12 +319,12 @@ curl -sS -X POST "$PM_API_URL/api/v1/projects/PROJ/issues/12/comments" \
 - 一括起票では、同じリクエストで起票する課題を `parentNumber` に指定できない（番号が未確定のため）。親を先に起票してから子を起票する。
 - `customFields` の値は形式ごとに次のとおり。
 
-  | 形式                              | 値                                         |
-  | --------------------------------- | ------------------------------------------ |
-  | `text` / `textarea` / `date`      | 文字列（日付は `YYYY-MM-DD`）              |
-  | `number`                          | 数（整数 12 桁・小数 4 桁まで。負も可）    |
-  | `select` / `radio`                | 選択肢の ID                                |
-  | `multiSelect` / `checkbox`        | 選択肢の ID の配列                         |
+  | 形式                         | 値                                      |
+  | ---------------------------- | --------------------------------------- |
+  | `text` / `textarea` / `date` | 文字列（日付は `YYYY-MM-DD`）           |
+  | `number`                     | 数（整数 12 桁・小数 4 桁まで。負も可） |
+  | `select` / `radio`           | 選択肢の ID                             |
+  | `multiSelect` / `checkbox`   | 選択肢の ID の配列                      |
 
 - `customFields` に知らない属性 ID・選択肢 ID、その課題の種別に出ない属性を送ると 400（`fields` のキーは `customFields.<属性 ID>`）。必須の属性は、起票で空にすると 400（`「<属性名>」を入力してください`）。更新でも、必須の属性を空にするときは 400。`customFields` 自体に `null` は送れない（オブジェクトだけ）。
 - 応答の `customFields` は、その課題に出す属性の値だけ（値のない属性、消した属性・選択肢は入らない）。

@@ -204,11 +204,19 @@ export const ISSUE_CHANGE_FIELDS = [
 	'startDate',
 	'dueDate',
 	'estimatedHours',
-	'actualHours'
+	'actualHours',
+	'customField'
 ] as const;
 export type IssueChangeField = (typeof ISSUE_CHANGE_FIELDS)[number];
 /** from / to は変更時点の表示名（後で名前が変わったり削除されたりしても当時のまま出す）。本文は変更前後の全文 */
-export type IssueChangeItem = { field: IssueChangeField; from: string | null; to: string | null };
+export type IssueChangeItem = {
+	field: IssueChangeField;
+	from: string | null;
+	to: string | null;
+	/** field が 'customField' のとき、どの属性か（label は変更時点の属性名） */
+	customFieldId?: string;
+	label?: string;
+};
 
 export const ISSUE_CHANGE_FIELD_LABEL: Record<IssueChangeField, string> = {
 	title: 'タイトル',
@@ -224,5 +232,6 @@ export const ISSUE_CHANGE_FIELD_LABEL: Record<IssueChangeField, string> = {
 	startDate: '開始日',
 	dueDate: '期限日',
 	estimatedHours: '予定時間',
-	actualHours: '実績時間'
+	actualHours: '実績時間',
+	customField: 'カスタム属性'
 };

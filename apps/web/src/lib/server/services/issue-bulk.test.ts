@@ -13,6 +13,7 @@ import {
 } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import { bulkCreateIssues, bulkUpdateIssues } from './issue-bulk';
+import { createCustomField, listCustomFields } from './custom-fields';
 import { createCategory, listCategories } from './issue-fields';
 import { createIssue, deleteIssue, getIssue, listIssueChanges, listIssues } from './issues';
 
@@ -388,5 +389,23 @@ describe('issue-bulk', () => {
 			expect(rows[0]).toMatchObject({ userId: member.id, type: 'assigned', count: null });
 			expect(rows[0].issueId).not.toBeNull();
 		});
+	});
+
+	it('一括起票・一括更新でカスタム属性を指定できる', async () => {
+		await createCustomField(as(admin), 'ACME', {
+			name: '重要度',
+			type: 'select',
+			items: [{ name: '高' }]
+		});
+		const [def] = await listCustomFields(as(admin), 'ACME');
+		await create([{ title: 'A', customFields: { [def.id]: def.items[0].id } }]);
+		expect((await getIssue(as(admin), 'ACME', 1)).issue.customValues).toEqual({
+			[def.id]: def.items[0].id
+		});
+		await expect(update([{ number: 1, customFields: { [def.id]: 'zz' } }])).rejects.toMatchObject({
+			fields: { [`items.0.customFields.${def.id}`]: ['選択肢が見つかりません'] }
+		});
+		await update([{ number: 1, customFields: { [def.id]: '' } }]);
+		expect((await getIssue(as(admin), 'ACME', 1)).issue.customValues).toEqual({});
 	});
 });

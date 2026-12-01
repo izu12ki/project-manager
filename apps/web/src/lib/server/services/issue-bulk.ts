@@ -26,7 +26,7 @@ import {
 	loadBulkEditRows,
 	loadFieldSets,
 	updateEventsOf,
-	withCategoryGuard,
+	issueSetValues,
 	loadFormerAssigneeNames,
 	prepareBulkChanges,
 	prepareCreate,
@@ -145,7 +145,7 @@ function updateStatements(
 		}
 	}
 	for (const { patch, ids, positions } of groups.values()) {
-		const set = withCategoryGuard(projectId, patch);
+		const set = issueSetValues(projectId, patch);
 		const positioned =
 			Object.keys(positions).length === 0
 				? set

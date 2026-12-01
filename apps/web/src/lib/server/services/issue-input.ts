@@ -28,7 +28,17 @@ import {
 	HoursOrEmptySchema as HoursOrEmpty,
 	parse
 } from '../validation';
+import {
+	appliesTo,
+	customValueText,
+	parseCustomValue,
+	type CustomFieldDef,
+	type CustomValue,
+	type CustomValues,
+	type CustomValuesPatch
+} from '#lib/custom-fields.ts';
 import { webhooksQuery } from '../webhooks/query';
+import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { issueRowRead } from './issue-detail';
 import {
 	categoriesQuery,
@@ -38,6 +48,7 @@ import {
 	statusesQuery
 } from './issue-fields';
 import {
+	byProjectId,
 	cachedByKey,
 	checkProjectAccess,
 	ofProject,
@@ -46,7 +57,10 @@ import {
 } from './project-access';
 import { assignableUsersQuery, listAssignableUsers } from './projects';
 
-export type IssuePatch = Partial<typeof issue.$inferInsert>;
+/** customValues は変えたキーだけの差分（null はその属性を未設定に戻す）。書き込みは issueSetValues */
+export type IssuePatch = Omit<Partial<typeof issue.$inferInsert>, 'customValues'> & {
+	customValues?: CustomValuesPatch;
+};
 export type IssueRow = typeof issue.$inferSelect;
 /** insert する値のうち、projectId・number・position 以外（呼び出し側で足す） */
 export type CreateValues = Omit<typeof issue.$inferInsert, 'projectId' | 'number' | 'position'> & {
@@ -78,38 +92,42 @@ export type FieldSets = {
 	issuesById: Map<string, IssueRef>;
 	/** 削除されていない子課題を持つ課題の id */
 	parentIds: Set<string>;
+	/** カスタム属性の定義（設定の順） */
+	customFields: CustomFieldDef[];
 };
 
 export const MAX_ASSIGNEES = 10;
 
 export async function loadFieldSets(db: DB, projectId: string): Promise<FieldSets> {
-	const [statuses, types, categories, milestones, assignable, issues] = await Promise.all([
-		listStatusesOf(db, projectId),
-		db
-			.select({ id: issueType.id, name: issueType.name })
-			.from(issueType)
-			.where(eq(issueType.projectId, projectId)),
-		db
-			.select({ id: category.id, name: category.name })
-			.from(category)
-			.where(eq(category.projectId, projectId))
-			.orderBy(asc(category.createdAt), asc(category.id)),
-		db
-			.select({ id: milestone.id, name: milestone.name, completedAt: milestone.completedAt })
-			.from(milestone)
-			.where(eq(milestone.projectId, projectId)),
-		listAssignableUsers(db, projectId),
-		db
-			.select({
-				id: issue.id,
-				number: issue.number,
-				title: issue.title,
-				parentId: issue.parentId,
-				deletedAt: issue.deletedAt
-			})
-			.from(issue)
-			.where(eq(issue.projectId, projectId))
-	]);
+	const [statuses, types, categories, milestones, assignable, issues, customFields] =
+		await Promise.all([
+			listStatusesOf(db, projectId),
+			db
+				.select({ id: issueType.id, name: issueType.name })
+				.from(issueType)
+				.where(eq(issueType.projectId, projectId)),
+			db
+				.select({ id: category.id, name: category.name })
+				.from(category)
+				.where(eq(category.projectId, projectId))
+				.orderBy(asc(category.createdAt), asc(category.id)),
+			db
+				.select({ id: milestone.id, name: milestone.name, completedAt: milestone.completedAt })
+				.from(milestone)
+				.where(eq(milestone.projectId, projectId)),
+			listAssignableUsers(db, projectId),
+			db
+				.select({
+					id: issue.id,
+					number: issue.number,
+					title: issue.title,
+					parentId: issue.parentId,
+					deletedAt: issue.deletedAt
+				})
+				.from(issue)
+				.where(eq(issue.projectId, projectId)),
+			customFieldsQuery(db, byProjectId(projectId))
+		]);
 	const refs: IssueRef[] = issues.map(({ deletedAt, ...r }) => ({ ...r, deleted: !!deletedAt }));
 	const toMap = (rows: { id: string; name: string }[]) => new Map(rows.map((r) => [r.id, r.name]));
 	return {
@@ -121,7 +139,8 @@ export async function loadFieldSets(db: DB, projectId: string): Promise<FieldSet
 		assignable: toMap(assignable),
 		issuesByNumber: new Map(refs.map((r) => [r.number, r])),
 		issuesById: new Map(refs.map((r) => [r.id, r])),
-		parentIds: new Set(refs.filter((r) => !r.deleted && r.parentId).map((r) => r.parentId!))
+		parentIds: new Set(refs.filter((r) => !r.deleted && r.parentId).map((r) => r.parentId!)),
+		customFields: customFields.map(toCustomFieldDef)
 	};
 }
 
@@ -134,6 +153,7 @@ const issueTypesOf = cachedByKey(issueTypesQuery);
 const categoriesOf = cachedByKey(categoriesQuery);
 const milestonesOf = cachedByKey(milestonesQuery);
 const assignableOf = cachedByKey(assignableUsersQuery);
+const customFieldsOf = cachedByKey(customFieldsQuery);
 
 const child = alias(issue, 'child');
 const target = alias(issue, 'target');
@@ -222,7 +242,8 @@ function fieldReads(ctx: AppContext, key: string) {
 		types: issueTypesOf(db, key),
 		categories: categoriesOf(db, key),
 		milestones: milestonesOf(db, key),
-		assignable: assignableOf(db, key)
+		assignable: assignableOf(db, key),
+		customFields: customFieldsOf(db, key)
 	};
 }
 
@@ -233,6 +254,7 @@ function toFieldSets(
 		categories: { id: string; name: string }[];
 		milestones: { id: string; name: string; completedAt: Date | null }[];
 		assignable: { id: string; name: string }[];
+		customFields: Parameters<typeof toCustomFieldDef>[0][];
 	},
 	refs: IssueRef[],
 	parentIds: Set<string>
@@ -247,14 +269,15 @@ function toFieldSets(
 		assignable: toMap(rows.assignable),
 		issuesByNumber: new Map(refs.map((r) => [r.number, r])),
 		issuesById: new Map(refs.map((r) => [r.id, r])),
-		parentIds
+		parentIds,
+		customFields: rows.customFields.map(toCustomFieldDef)
 	};
 }
 
 /** ステータスだけの FieldSets（カンバンの移動の検証と変更履歴に使う） */
 export function statusFieldSets(statuses: StatusDef[]): FieldSets {
 	return toFieldSets(
-		{ statuses, types: [], categories: [], milestones: [], assignable: [] },
+		{ statuses, types: [], categories: [], milestones: [], assignable: [], customFields: [] },
 		[],
 		new Set()
 	);
@@ -441,7 +464,8 @@ const CreateInput = v.object({
 	assigneeIds: v.optional(AssigneeIdsSchema, []),
 	parentNumber: v.optional(ParentSchema),
 	categoryIds: v.optional(CategoryIdsSchema, []),
-	milestoneId: v.optional(v.string())
+	milestoneId: v.optional(v.string()),
+	customFields: v.optional(v.record(v.string(), v.unknown()))
 });
 
 const UpdateInput = v.object({
@@ -458,7 +482,8 @@ const UpdateInput = v.object({
 	assigneeIds: v.optional(AssigneeIdsSchema),
 	parentNumber: v.optional(ParentSchema),
 	categoryIds: v.optional(CategoryIdsSchema),
-	milestoneId: v.optional(v.string())
+	milestoneId: v.optional(v.string()),
+	customFields: v.optional(v.record(v.string(), v.unknown()))
 });
 
 function invalid(field: string, msg: string): AppError {
@@ -500,11 +525,99 @@ export function categoryIdsValue(projectId: string, ids: readonly string[]): str
 	return sql`(select json_group_array(value) from json_each(${JSON.stringify(ids)}) where value in (select ${category.id} from ${category} where ${category.projectId} = ${projectId}))`;
 }
 
-/** 更新の値。categoryIds を変えるときは categoryIdsValue で書く */
-export function withCategoryGuard(projectId: string, patch: IssuePatch) {
-	return patch.categoryIds === undefined
-		? patch
-		: { ...patch, categoryIds: categoryIdsValue(projectId, patch.categoryIds) };
+/**
+ * 更新の値。categoryIds は categoryIdsValue で、customValues は変えたキーだけ json_patch で書く
+ * （古い画面から保存しても、ほかの人が書いたほかの属性の値を消さない。null のキーは json_patch が消す）
+ */
+export function issueSetValues(projectId: string, patch: IssuePatch) {
+	const { customValues, categoryIds, ...rest } = patch;
+	return {
+		...rest,
+		...(categoryIds === undefined ? {} : { categoryIds: categoryIdsValue(projectId, categoryIds) }),
+		...(customValues === undefined
+			? {}
+			: { customValues: sql`json_patch(${issue.customValues}, ${JSON.stringify(customValues)})` })
+	};
+}
+
+/** カスタム属性の値のエラー（項目キーは customFields.<属性ID>） */
+const invalidCustom = (id: string, msg: string) => invalid(`customFields.${id}`, msg);
+
+const sameCustomValue = (a: CustomValue | undefined, b: CustomValue | undefined) =>
+	Array.isArray(a) && Array.isArray(b) ? sameIds(a, b) : a === b;
+
+/**
+ * 入力の customFields を属性ごとに値にする。知らない属性 ID は 400。
+ * 空は null（未設定）。順は fields.customFields の順
+ */
+function parseCustomInput(
+	fields: FieldSets,
+	input: Record<string, unknown>
+): { def: CustomFieldDef; value: CustomValue | null }[] {
+	for (const id of Object.keys(input)) {
+		if (!fields.customFields.some((d) => d.id === id)) {
+			throw invalidCustom(id, 'カスタム属性が見つかりません');
+		}
+	}
+	const out: { def: CustomFieldDef; value: CustomValue | null }[] = [];
+	for (const def of fields.customFields) {
+		if (!Object.hasOwn(input, def.id)) continue;
+		const r = parseCustomValue(def, input[def.id]);
+		if (!r.ok) throw invalidCustom(def.id, r.message);
+		out.push({ def, value: r.value });
+	}
+	return out;
+}
+
+/** 起票の customValues。出ない属性に値があれば 400、出る必須属性が空なら 400（出ない属性の空は無視） */
+function createCustomValues(
+	fields: FieldSets,
+	typeId: string | null,
+	input: Record<string, unknown> | undefined
+): CustomValues {
+	const given = new Map(parseCustomInput(fields, input ?? {}).map((e) => [e.def.id, e.value]));
+	const out: CustomValues = {};
+	for (const def of fields.customFields) {
+		const value = given.get(def.id) ?? null;
+		if (!appliesTo(def, typeId)) {
+			if (value !== null) throw invalidCustom(def.id, 'この種別の課題には使えないカスタム属性です');
+			continue;
+		}
+		if (value === null) {
+			if (def.required) throw invalidCustom(def.id, `「${def.name}」を入力してください`);
+			continue;
+		}
+		out[def.id] = value;
+	}
+	return out;
+}
+
+/**
+ * 更新の customValues の差分（変わったキーだけ。null は未設定に戻す）。変えた後の種別で確かめる。
+ * 必須は、値のある必須属性を空にするときだけ確かめる（種別の変更で新しく出た・後から必須にした属性は確かめない）
+ */
+function customValuesDelta(
+	fields: FieldSets,
+	cur: IssueRow,
+	typeId: string | null,
+	input: Record<string, unknown>
+): CustomValuesPatch {
+	const delta: CustomValuesPatch = {};
+	for (const { def, value } of parseCustomInput(fields, input)) {
+		const before = cur.customValues[def.id];
+		if (!appliesTo(def, typeId)) {
+			if (value !== null) throw invalidCustom(def.id, 'この種別の課題には使えないカスタム属性です');
+			continue;
+		}
+		if (value === null) {
+			if (before === undefined) continue;
+			if (def.required) throw invalidCustom(def.id, `「${def.name}」を入力してください`);
+			delta[def.id] = null;
+		} else if (!sameCustomValue(before, value)) {
+			delta[def.id] = value;
+		}
+	}
+	return delta;
 }
 
 /** 新しく割り当てる場合に使う。完了済みのマイルストーンは割り当てられない。 */
@@ -586,6 +699,7 @@ export function prepareCreate(actor: Actor, fields: FieldSets, input: unknown): 
 		parentId,
 		categoryIds: inCategoryOrder(fields, data.categoryIds),
 		milestoneId,
+		customValues: createCustomValues(fields, typeId, data.customFields),
 		reporterId: actor.id
 	};
 }
@@ -640,6 +754,20 @@ export function preparePatch(
 		patch.categoryIds = inCategoryOrder(fields, patch.categoryIds);
 	}
 	if (patch.milestoneId) assertMilestoneIn(fields, patch.milestoneId);
+
+	if (data.customFields !== undefined) {
+		// 種別も同時に変えるときは変えた後の種別で確かめる
+		const delta = customValuesDelta(
+			fields,
+			cur,
+			patch.typeId !== undefined ? patch.typeId : cur.typeId,
+			data.customFields
+		);
+		if (Object.keys(delta).length > 0) {
+			authorize(actor, 'issue:edit', res);
+			patch.customValues = delta;
+		}
+	}
 
 	if (data.status !== undefined && data.status !== cur.status) {
 		authorize(actor, 'issue:changeStatus', res);
@@ -816,6 +944,18 @@ export function describeChanges(
 		add('estimatedHours', hours(cur.estimatedHours), hours(patch.estimatedHours));
 	if (patch.actualHours !== undefined)
 		add('actualHours', hours(cur.actualHours), hours(patch.actualHours));
+	if (patch.customValues !== undefined) {
+		for (const def of fields.customFields) {
+			if (!Object.hasOwn(patch.customValues, def.id)) continue;
+			changes.push({
+				field: 'customField',
+				customFieldId: def.id,
+				label: def.name,
+				from: customValueText(def, cur.customValues[def.id]),
+				to: customValueText(def, patch.customValues[def.id] ?? undefined)
+			});
+		}
+	}
 	return changes;
 }
 

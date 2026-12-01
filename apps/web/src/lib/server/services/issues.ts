@@ -76,7 +76,7 @@ import {
 	type IssuePatch,
 	type IssueRow,
 	updateEventsOf,
-	withCategoryGuard
+	issueSetValues
 } from './issue-input';
 import {
 	byProjectId,
@@ -1112,7 +1112,7 @@ async function applyPatch(
 ): Promise<void> {
 	const update = ctx.db
 		.update(issue)
-		.set(withCategoryGuard(cur.projectId, patch))
+		.set(issueSetValues(cur.projectId, patch))
 		.where(eq(issue.id, cur.id));
 	await ctx.db.batch([
 		update,

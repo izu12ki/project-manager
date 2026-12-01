@@ -8,7 +8,7 @@
 
 	let n = 0;
 	const row = (id: string, name: string) => ({ key: n++, id, name });
-	// 親は {#key} で作り直す前提なので、最初の値だけ使う
+	// 親が {#key}（保存後の選択肢）で作り直す前提なので、最初の値だけ使う
 	// svelte-ignore state_referenced_locally
 	let rows = $state(initial.length > 0 ? initial.map((i) => row(i.id, i.name)) : [row('', '')]);
 

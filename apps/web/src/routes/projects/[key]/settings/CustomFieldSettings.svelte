@@ -132,7 +132,10 @@
 								{@render requiredCheck(f.required)}
 								{@render issueTypeChecks(f.issueTypeIds, `cf-type-${f.id}`)}
 								{#if hasItems(f.type)}
-									<CustomFieldItemsEditor initial={f.items} label={f.name} />
+									<!-- 保存後はサーバーの選択肢（新しい id）で作り直す。古い行のまま保存すると id が空で送られ、課題の値が外れる -->
+									{#key JSON.stringify(f.items)}
+										<CustomFieldItemsEditor initial={f.items} label={f.name} />
+									{/key}
 								{/if}
 								<div>
 									<button type="submit" class="btn btn-outline">保存</button>

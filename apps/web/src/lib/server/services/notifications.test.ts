@@ -1,9 +1,10 @@
+import type { Client, InArgs } from '@libsql/client';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mentionToken } from '#lib/mentions.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { notification } from '../db/schema';
+import { issue, notification } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import { addComment, listComments } from './comments';
 import { bulkCreateIssues } from './issue-bulk';
@@ -13,7 +14,9 @@ import {
 	listNotifications,
 	markAllRead,
 	markIssueRead,
-	markRead
+	markRead,
+	UNREAD_COUNT_LIMIT,
+	unreadCountQuery
 } from './notifications';
 import { removeMember } from './projects';
 
@@ -101,6 +104,32 @@ describe('notifications service', () => {
 	it('課題を開くとその課題の自分宛て未読が既読になる', async () => {
 		await markIssueRead(as(guest), 'ACME', 1);
 		expect(await countUnread(as(guest))).toBe(0);
+	});
+
+	it(`未読数は ${UNREAD_COUNT_LIMIT} 件までしか数えない（サイドバーは 99 を超えると 99+）`, async () => {
+		const [target] = await db.select({ id: issue.id }).from(issue);
+		const rows = Array.from({ length: UNREAD_COUNT_LIMIT + 5 }, (_, i) => ({
+			id: `n-${i}`,
+			userId: guest.id,
+			actorId: member.id,
+			issueId: target.id,
+			type: 'assigned' as const
+		}));
+		// D1 の 1 文の変数は 100 個まで
+		for (let i = 0; i < rows.length; i += 10)
+			await db.insert(notification).values(rows.slice(i, i + 10));
+		expect(await countUnread(as(guest))).toBe(UNREAD_COUNT_LIMIT);
+	});
+
+	it('参加の確かめは通知ごとに課題を主キーで引く（参加しているプロジェクトの課題をすべては読まない）', async () => {
+		const { sql: text, params } = unreadCountQuery(db, false, guest.id).toSQL();
+		const client = (db as unknown as { $client: Client }).$client;
+		const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
+		const plan = r.rows.map((row) => String(row.detail));
+		expect(plan).toContain('SEARCH notified_issue USING INDEX sqlite_autoindex_issue_1 (id=?)');
+		expect(plan.join('\n')).not.toMatch(
+			/SEARCH \w*issue\w* USING (COVERING )?INDEX issue_\w+_idx \(project_id=\?/
+		);
 	});
 
 	it('プロジェクトから外れた人には、古い通知も見せない', async () => {

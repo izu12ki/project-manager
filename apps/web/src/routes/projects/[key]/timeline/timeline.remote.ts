@@ -4,7 +4,7 @@ import { remoteContext, runCommand, runQuery } from '#lib/server/remote-helpers.
 import { listTimeline, updateIssue } from '#lib/server/services/issues.ts';
 
 /**
- * 表示の開始日と絞り込み（'' は絞り込みなし）。完了した課題は開始日より前に終わったものを返さないので、
+ * 表示の開始日と絞り込み（'' は絞り込みなし）。開始日より前に終わった課題は返さないので、
  * 開始日を変えると取り直す
  */
 const TimelineRef = v.object({

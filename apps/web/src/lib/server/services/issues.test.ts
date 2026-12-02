@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { Client, InArgs } from '@libsql/client';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
 import { eq, sql } from 'drizzle-orm';
@@ -19,6 +20,7 @@ import {
 	BOARD_PAGE_SIZE,
 	createIssue,
 	deleteIssue,
+	filterConds,
 	getIssue,
 	listBoard,
 	listDeletedIssues,
@@ -27,6 +29,7 @@ import {
 	listTimeline,
 	moveIssue,
 	SCHEDULED_LIMIT,
+	timelineQueries,
 	updateIssue,
 	type TimelineView
 } from './issues';
@@ -44,6 +47,7 @@ import { categoryIdsValue, issueSetValues } from './issue-input';
 import { createCustomField, listCustomFields, updateCustomField } from './custom-fields';
 import { HOURS_MESSAGE } from '#lib/hours.ts';
 import { listNotifications } from './notifications';
+import { ofProject } from './project-access';
 import { listAssignableUsers, requireProject, setProjectArchived } from './projects';
 
 describe('issues', () => {
@@ -967,7 +971,7 @@ describe('issues', () => {
 			expect((await listTimeline(as(member), 'ACME')).hasUnscheduled).toBe(false);
 		});
 
-		it('完了した課題は表示の開始日より前に終わったものを除く。未完了の課題は残す', async () => {
+		it('表示の開始日より前に終わった課題は、未完了でも除く', async () => {
 			const from = '2026-10-05';
 			await createIssue(as(member), 'ACME', {
 				title: '前に完了',
@@ -991,12 +995,31 @@ describe('issues', () => {
 				dueDate: '2026-10-10'
 			});
 			await createIssue(as(member), 'ACME', { title: '期限切れで未完了', dueDate: '2026-09-01' });
+			await createIssue(as(member), 'ACME', {
+				title: '開始日だけで前の未完了',
+				startDate: '2026-10-01'
+			});
+			await createIssue(as(member), 'ACME', {
+				title: '開始日をまたぐ未完了',
+				startDate: '2026-09-20',
+				dueDate: '2026-10-10'
+			});
+			await createIssue(as(member), 'ACME', {
+				title: '開始日の当日が期限の未完了',
+				dueDate: '2026-10-05'
+			});
 			expect(
 				(await listTimeline(as(member), 'ACME', { from })).scheduled.map((i) => i.number)
-			).toEqual([3, 4, 5]);
+			).toEqual([3, 4, 7, 8]);
+			// 未完了で絞っても同じ
+			expect(
+				(
+					await listTimeline(as(member), 'ACME', { from, filters: { status: 'open' } })
+				).scheduled.map((i) => i.number)
+			).toEqual([7, 8]);
 			// 開始日を指定しなければすべて
 			expect((await listTimeline(as(member), 'ACME')).scheduled.map((i) => i.number)).toEqual([
-				1, 2, 3, 4, 5
+				1, 2, 3, 4, 5, 6, 7, 8
 			]);
 		});
 
@@ -1051,11 +1074,11 @@ describe('issues', () => {
 		it(`日付のある課題は表示の開始日に近い順に ${SCHEDULED_LIMIT} 件まで。超えるかどうかを返す`, async () => {
 			const p = await requireProject(as(admin), 'ACME');
 			const from = '2026-10-05';
-			// #1〜#(上限+2) は from から番号の日数だけ前に期限があり、#(上限+3) は from をまたぐ
+			// #1〜#(上限+2) は from から番号の日数だけ後に期限があり、#(上限+3) は from をまたぐ
 			const n = SCHEDULED_LIMIT + 3;
 			const rows = Array.from({ length: n }, (_, i) => {
 				const number = i + 1;
-				const due = new Date(Date.UTC(2026, 9, 5) - number * 86_400_000).toISOString().slice(0, 10);
+				const due = new Date(Date.UTC(2026, 9, 5) + number * 86_400_000).toISOString().slice(0, 10);
 				return {
 					id: `s-${number}`,
 					projectId: p.id,
@@ -1076,6 +1099,27 @@ describe('issues', () => {
 				...Array.from({ length: SCHEDULED_LIMIT - 1 }, (_, i) => i + 1),
 				n
 			]);
+		});
+
+		it('日付のある課題は、ステータスごとに索引で開始日以降に終わるものだけを読む（前に終わった課題を読まない）', async () => {
+			const of = ofProject(db, 'ACME');
+			const client = (db as unknown as { $client: Client }).$client;
+			for (const status of [undefined, 'open', 'done', 'todo']) {
+				const { sql: text, params } = timelineQueries(
+					db,
+					of,
+					filterConds('ACME', of, {}),
+					'2026-10-05',
+					status
+				).scheduled.toSQL();
+				const r = await client.execute({
+					sql: `EXPLAIN QUERY PLAN ${text}`,
+					args: params as InArgs
+				});
+				expect(r.rows.map((row) => String(row.detail))).toContain(
+					'SEARCH issue USING INDEX issue_timeline_idx (project_id=? AND status=? AND <expr>>?)'
+				);
+			}
 		});
 
 		it('canEdit: ゲストも全課題 true、アーカイブ済みは全員 false', async () => {

@@ -3,6 +3,7 @@
 // 課題の本体は OFFSET で送らず ID で引く（OFFSET は飛ばした行も D1 の読んだ行に数える）。OFFSET で送るのは ID の一覧だけで、
 // 1 ページが大きいので読み直しは少ない（課題 3,000 件で約 6,000 行）
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import type { CustomFieldDef } from '#lib/custom-fields.ts';
 import type { ExportComment, ExportIssue } from '#lib/backlog-csv-export.ts';
 import { BULK_EDIT_MAX, BULK_EDIT_OVER_LIMIT } from '#lib/issue-bulk-edit.ts';
 import {
@@ -21,6 +22,7 @@ import type { DB } from '../db';
 import { inList } from '../db/limits';
 import { attachment, comment, issue, issueStatus, user } from '../db/schema';
 import { AppError } from '../errors';
+import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { listFilterConds, selectIssueList, sortOrder, toIssueListItems } from './issues';
 import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 
@@ -181,11 +183,27 @@ export async function getExportIssues(
 		dueDate: r.dueDate,
 		estimatedHours: r.estimatedHours,
 		actualHours: r.actualHours,
+		customValues: r.customValues,
 		createdAt: r.createdAt,
 		updatedAt: r.updatedAt,
 		attachmentCount: r.attachmentCount,
 		commentCount: r.commentCount
 	}));
+}
+
+/** CSV の属性の列にする定義（設定の順）。ブラウザが出力の最初に 1 回だけ取る */
+export async function getExportCustomFields(
+	ctx: AppContext,
+	key: string
+): Promise<CustomFieldDef[]> {
+	authorize(ctx.actor, 'issue:export');
+	const { db } = ctx;
+	const [access, rows] = await ctx.readBatch([
+		projectAccessRead(ctx, key),
+		customFieldsQuery(db, ofProject(db, key))
+	]);
+	checkProjectAccess(ctx, access);
+	return rows.map(toCustomFieldDef);
 }
 
 /** ID（EXPORT_ISSUE_CHUNK 個まで）の課題のコメントを、課題ごとに古い順で、offset から EXPORT_COMMENT_PAGE 件まで */

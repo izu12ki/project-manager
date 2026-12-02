@@ -1340,6 +1340,118 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(children.getByRole('link', { name: 'ログイン画面の文言修正' })).toBeVisible();
 	await expect(children.getByText('0 / 1 完了')).toBeVisible();
 
+	// 11-2. 管理者がカスタム属性を作り、課題に入れる
+	await page.goto('/projects/ACME/settings');
+	const addField = page.locator('form[action="?/addCustomField"]');
+	await addField.locator('#cf-name').fill('重要度');
+	await addField.getByLabel('形式').selectOption({ label: '単一リスト' });
+	await addField.getByRole('checkbox', { name: /^必須/ }).check();
+	await addField.getByLabel('新しい属性 の選択肢 1').fill('高');
+	await addField.getByRole('button', { name: '選択肢を追加' }).click();
+	await addField.getByLabel('新しい属性 の選択肢 2').fill('低');
+	await addField.getByRole('button', { name: '追加', exact: true }).click();
+	await expect(page.getByRole('list', { name: 'カスタム属性の一覧' })).toContainText('重要度');
+	await addField.locator('#cf-name').fill('確認項目');
+	await addField.getByLabel('形式').selectOption({ label: 'チェックボックス' });
+	await addField.getByLabel('新しい属性 の選択肢 1').fill('表示');
+	await addField.getByRole('button', { name: '選択肢を追加' }).click();
+	await addField.getByLabel('新しい属性 の選択肢 2').fill('印刷');
+	await addField.getByRole('button', { name: '追加', exact: true }).click();
+	await expect(page.getByRole('list', { name: 'カスタム属性の一覧' })).toContainText('確認項目');
+
+	// 必須の属性が空のままでは起票できない
+	await page.goto('/projects/ACME/issues/new');
+	await page.getByLabel('タイトル').fill('カスタム属性の確認');
+	await page.getByRole('button', { name: '起票する' }).first().click();
+	await expect(page.getByText('「重要度」を入力してください')).toBeVisible();
+	await page.getByLabel('重要度').selectOption({ label: '高' });
+	await page.getByRole('button', { name: '起票する' }).first().click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/\d+$/);
+	const customIssueUrl = page.url();
+	await expect(page.getByLabel('重要度').locator('option:checked')).toHaveText('高');
+
+	// 詳細でチェックボックスを入れて保存 → 再読み込みでも残り、変更履歴に出る
+	await page.getByRole('checkbox', { name: '表示' }).check();
+	await page.getByRole('checkbox', { name: '印刷' }).check();
+	// 属性を 2 つ同時に変えても、履歴の行が重複キーで壊れない
+	await page.getByLabel('重要度').selectOption({ label: '低' });
+	await page.getByRole('button', { name: '保存', exact: true }).first().click();
+	await expect(page.getByText('保存しました')).toBeVisible();
+	await page.reload();
+	await expect(page.getByRole('checkbox', { name: '表示' })).toBeChecked();
+	await expect(page.getByRole('checkbox', { name: '印刷' })).toBeChecked();
+	await expect(page.locator('.change-field', { hasText: '確認項目' })).toBeVisible();
+	await expect(page.locator('.change-field', { hasText: '重要度' })).toBeVisible();
+
+	// 全部外して保存 → 再読み込みで外れている（空の hidden で送る）
+	await page.getByRole('checkbox', { name: '表示' }).uncheck();
+	await page.getByRole('checkbox', { name: '印刷' }).uncheck();
+	await page.getByLabel('重要度').selectOption({ label: '高' });
+	await page.getByRole('button', { name: '保存', exact: true }).first().click();
+	await expect(page.getByText('保存しました').first()).toBeVisible();
+	await page.reload();
+	await expect(page.getByRole('checkbox', { name: '表示' })).not.toBeChecked();
+	await expect(page.getByRole('checkbox', { name: '印刷' })).not.toBeChecked();
+
+	// 設定画面で選択肢を足して保存し、そのまま（再読み込みせず）「高」を「最優先」に変えても、課題の値は同じ選択肢のまま
+	await page.goto('/projects/ACME/settings');
+	const fieldList = page.getByRole('list', { name: 'カスタム属性の一覧' });
+	const importance = fieldList.getByRole('listitem').filter({ hasText: '重要度' });
+	await importance.locator('summary').click();
+	await importance.getByRole('button', { name: '選択肢を追加' }).click();
+	await importance.getByLabel('重要度 の選択肢 3').fill('中');
+	await importance.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(importance.locator('details')).not.toHaveAttribute('open');
+	await importance.locator('summary').click();
+	await expect(importance.getByLabel('重要度 の選択肢 3')).toHaveValue('中');
+	await importance.getByLabel('重要度 の選択肢 1').fill('最優先');
+	await importance.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(importance.locator('details')).not.toHaveAttribute('open');
+	await page.goto(customIssueUrl);
+	await expect(page.getByLabel('重要度').locator('option:checked')).toHaveText('最優先');
+
+	// 種別を変えると、元の種別だけの属性の値は隠れるだけで消えず、変えた保存はエラーにならない
+	await page.goto('/projects/ACME/settings');
+	await page.locator('#cf-name').fill('バグ専用');
+	await page.getByRole('checkbox', { name: 'バグ', exact: true }).first().check();
+	await page
+		.locator('form[action="?/addCustomField"]')
+		.getByRole('button', { name: '追加', exact: true })
+		.click();
+	await expect(page.getByRole('list', { name: 'カスタム属性の一覧' })).toContainText('バグ専用');
+	await page.goto(customIssueUrl);
+	await page.getByLabel('種別').selectOption({ label: 'バグ' });
+	// 種別は選んだ時点で保存される
+	await expect(page.getByText('保存しました').first()).toBeVisible();
+	await page.getByLabel('バグ専用').fill('再現手順あり');
+	await page.getByRole('button', { name: '保存', exact: true }).first().click();
+	await expect(page.getByText('保存しました').first()).toBeVisible();
+	await page.reload();
+	await expect(page.getByLabel('バグ専用')).toHaveValue('再現手順あり');
+	await page.getByLabel('種別').selectOption({ label: 'タスク' });
+	await expect(page.getByLabel('バグ専用')).toHaveCount(0);
+	await expect(page.getByText('この種別の課題には使えないカスタム属性です')).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByLabel('種別').locator('option:checked')).toHaveText('タスク');
+	await expect(page.getByLabel('バグ専用')).toHaveCount(0);
+	await page.getByLabel('種別').selectOption({ label: 'バグ' });
+	await expect(page.getByLabel('バグ専用')).toHaveValue('再現手順あり');
+
+	// 後の手順に影響しないよう、属性を消す
+	await page.goto('/projects/ACME/settings');
+	for (const name of ['重要度', '確認項目', 'バグ専用']) {
+		await fieldList
+			.getByRole('listitem')
+			.filter({ hasText: name })
+			.getByRole('button', { name: '削除' })
+			.click();
+		await page
+			.getByRole('alertdialog')
+			.getByRole('button', { name: '削除する', exact: true })
+			.click();
+		await expect(fieldList.getByRole('listitem').filter({ hasText: name })).toHaveCount(0);
+	}
+
 	// 12. 個人設定の Slack 通知（E2E 環境はトークン未設定）
 	await page.goto('/account');
 	await expect(

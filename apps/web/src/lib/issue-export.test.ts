@@ -41,7 +41,8 @@ function fakeIssue(id: string, commentCount = 0): ExportIssue {
 		createdAt: new Date(0),
 		updatedAt: new Date(0),
 		attachmentCount: 0,
-		commentCount
+		commentCount,
+		customValues: {}
 	};
 }
 

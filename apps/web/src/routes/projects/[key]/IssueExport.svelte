@@ -12,7 +12,12 @@
 	} from '#lib/issue-export.ts';
 	import { downloadFile } from '#lib/download.ts';
 	import { encodeShiftJis } from '#lib/shift-jis.ts';
-	import { exportComments, exportIssueIds, exportIssues } from './issue-export.remote';
+	import {
+		exportComments,
+		exportCustomFields,
+		exportIssueIds,
+		exportIssues
+	} from './issue-export.remote';
 
 	/**
 	 * 課題一覧の CSV 出力のダイアログ。開くボタンは絞り込みのフォーム（GET）の中にあるので、ダイアログはフォームの外に置き、
@@ -64,6 +69,9 @@
 		progress = null;
 		try {
 			const search = page.url.search;
+			// 属性の定義は出力の最初に 1 回だけ取る（課題の値は課題と一緒に届く）
+			const customFields = await exportCustomFields({ key });
+			own.signal.throwIfAborted();
 			const ids = await collectIds((offset) => exportIssueIds({ key, search, offset }), {
 				signal: own.signal
 			});
@@ -77,7 +85,7 @@
 				},
 				{ signal: own.signal, onProgress: (done, all) => (progress = { done, total: all }) }
 			);
-			const csv = backlogExportCsv(project, issues, comments);
+			const csv = backlogExportCsv(project, issues, comments, customFields);
 			let replaced = 0;
 			const filename = exportFileName(key, new Date());
 			if (encoding === 'sjis') {

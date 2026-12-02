@@ -7,6 +7,7 @@ import {
 	type ExportIssue,
 	type ExportProject
 } from '#lib/backlog-csv-export.ts';
+import type { CustomFieldDef } from '#lib/custom-fields.ts';
 import { readBacklogIssues, toEpoch } from '#lib/backlog-issues.ts';
 import { parseCsv } from '#lib/csv.ts';
 
@@ -45,6 +46,7 @@ function issue(over: Partial<ExportIssue> = {}): ExportIssue {
 		updatedAt: new Date(2026, 10, 30, 18, 0),
 		attachmentCount: 2,
 		commentCount: 0,
+		customValues: {},
 		...over
 	};
 }
@@ -89,6 +91,71 @@ describe('backlogExportCsv', () => {
 		const rows = parseCsv(backlogExportCsv(P, [issue()], new Map()));
 		expect(rows[0]).toEqual([...BACKLOG_EXPORT_COLUMNS]);
 		expect(rows[1]).toHaveLength(36);
+	});
+
+	describe('カスタム属性', () => {
+		const sev: CustomFieldDef = {
+			id: 'f1',
+			name: '重要度',
+			type: 'select',
+			description: '',
+			required: false,
+			issueTypeIds: [],
+			items: [
+				{ id: 'i1', name: '高' },
+				{ id: 'i2', name: '低' }
+			]
+		};
+		const check: CustomFieldDef = {
+			id: 'f2',
+			name: '確認項目',
+			type: 'multiSelect',
+			description: '',
+			required: false,
+			issueTypeIds: [],
+			items: [
+				{ id: 'j1', name: '表示' },
+				{ id: 'j2', name: '印刷' },
+				{ id: 'j3', name: '保存' }
+			]
+		};
+		const bugOnly: CustomFieldDef = {
+			id: 'f3',
+			name: '再現手順',
+			type: 'text',
+			description: '',
+			required: false,
+			issueTypeIds: ['type-9'],
+			items: []
+		};
+
+		it('属性の列はコメント列の後ろに、設定の順で', () => {
+			const c1 = comment('a', '1 件目', new Date(2026, 10, 1, 10, 0));
+			const csv = backlogExportCsv(
+				P,
+				[
+					issue({
+						id: 'a',
+						customValues: { f1: 'i1', f2: ['j2', 'j1'], f3: 'x', gone: 'y' }
+					})
+				],
+				new Map([['a', [c1]]]),
+				[sev, check, bugOnly]
+			);
+			const rows = parseCsv(csv);
+			expect(rows[0].slice(-4)).toEqual(['コメント1', '重要度', '確認項目', '再現手順']);
+			const r = rowByName(csv);
+			expect(r['重要度']).toBe('高');
+			expect(r['確認項目']).toBe('表示,印刷');
+			// この課題の種別（type-1）に出さない属性は空
+			expect(r['再現手順']).toBe('');
+		});
+
+		it('属性がなければ今までと同じ列', () => {
+			const csv = backlogExportCsv(P, [issue({ customValues: { f1: 'i1' } })], new Map());
+			expect(parseCsv(csv)[0]).toEqual([...BACKLOG_EXPORT_COLUMNS]);
+			expect(csv).toBe(backlogExportCsv(P, [issue()], new Map(), []));
+		});
 	});
 
 	it('1 行の値', () => {

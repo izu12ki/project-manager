@@ -76,7 +76,7 @@ import {
 	type IssuePatch,
 	type IssueRow,
 	updateEventsOf,
-	withCategoryGuard
+	issueSetValues
 } from './issue-input';
 import {
 	byProjectId,
@@ -176,7 +176,9 @@ const listColumns = {
 	reporterId: issue.reporterId,
 	// API の一覧・Webhook・CSV 出力が使う（一覧・カンバン・タイムラインの画面は別の列の組）
 	estimatedHours: issue.estimatedHours,
-	actualHours: issue.actualHours
+	actualHours: issue.actualHours,
+	// API・Webhook・CSV 出力が出す（一覧・カンバン・タイムラインの画面には出さない）
+	customValues: issue.customValues
 };
 
 type IssueListRow = Awaited<ReturnType<typeof issueListQuery>>[number];
@@ -1112,7 +1114,7 @@ async function applyPatch(
 ): Promise<void> {
 	const update = ctx.db
 		.update(issue)
-		.set(withCategoryGuard(cur.projectId, patch))
+		.set(issueSetValues(cur.projectId, patch))
 		.where(eq(issue.id, cur.id));
 	await ctx.db.batch([
 		update,

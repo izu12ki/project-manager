@@ -9,7 +9,10 @@ import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
 import { issue, type WebhookEventKind } from '../db/schema';
+import type { CustomFieldDef } from '#lib/custom-fields.ts';
 import { apiIssue, projectUrl } from '../services/api-views';
+import { customFieldsQuery, toCustomFieldDef } from '../services/custom-fields';
+import { byProjectId } from '../services/project-access';
 import { issueListQuery, selectIssueList, toIssueListItems } from '../services/issues';
 import { eventKindOf, withoutDescriptionText, type WebhookBody } from './payload';
 import { webhooksQuery, type WebhookTarget } from './query';
@@ -64,11 +67,12 @@ function singleBody(
 	ctx: AppContext,
 	project: WebhookProject,
 	trigger: SingleTrigger,
-	row: Awaited<ReturnType<typeof issueDetailQuery>>[number]
+	row: Awaited<ReturnType<typeof issueDetailQuery>>[number],
+	defs: CustomFieldDef[]
 ): WebhookBody {
 	const head = { event: trigger.kind, ...bodyBase(ctx, project) };
 	const [item] = toIssueListItems([row]);
-	const detail = { ...apiIssue(ctx, project.key, item), description: item.description };
+	const detail = { ...apiIssue(ctx, project.key, item, defs), description: item.description };
 	switch (trigger.kind) {
 		case 'issue_updated':
 			return { ...head, issue: detail, changes: trigger.changes };
@@ -100,14 +104,17 @@ async function bulkBody(
 		trigger.kind === 'issues_bulk_created'
 			? trigger.issueIds
 			: trigger.items.map((it) => it.issueId);
-	const rows = await issueListQuery(
-		ctx.db,
-		and(eq(issue.projectId, project.id), inList(issue.id, ids)),
-		[asc(issue.number)]
-	);
+	// 課題と属性の定義は 1 回の batch で読む
+	const [rows, fieldRows] = await ctx.db.batch([
+		issueListQuery(ctx.db, and(eq(issue.projectId, project.id), inList(issue.id, ids)), [
+			asc(issue.number)
+		]),
+		customFieldsQuery(ctx.db, byProjectId(project.id))
+	]);
+	const defs = fieldRows.map(toCustomFieldDef);
 	const issues = toIssueListItems(rows).map((r) => ({
 		id: r.id,
-		api: apiIssue(ctx, project.key, r)
+		api: apiIssue(ctx, project.key, r, defs)
 	}));
 	if (trigger.kind === 'issues_bulk_created') return { ...head, issues: issues.map((i) => i.api) };
 	const itemOf = new Map(trigger.items.map((it) => [it.issueId, it]));
@@ -168,13 +175,19 @@ async function run(
 		// 1 件の出来事は、webhook と課題を同じ batch（D1 への 1 往復）で読む。D1 の往復ごとに CPU 時間が
 		// かかるので（本番の計測で、読み直しの 3 往復を含む送信で保存が 8ms → 11〜15ms）、webhook がなくても
 		// 課題の 1 行を一緒に読み、往復を増やさない
-		const [hooks, [row]] = await ctx.db.batch([
+		const [hooks, [row], fieldRows] = await ctx.db.batch([
 			projectWebhooksQuery(ctx.db, project.id),
-			issueDetailQuery(ctx.db, project.id, trigger.number)
+			issueDetailQuery(ctx.db, project.id, trigger.number),
+			// 本文の customFields に要る定義も同じ往復で読む
+			customFieldsQuery(ctx.db, byProjectId(project.id))
 		]);
 		const targets = selected(hooks);
 		if (targets.length === 0 || !row) return;
-		await send(ctx, targets, singleBody(ctx, project, trigger, row));
+		await send(
+			ctx,
+			targets,
+			singleBody(ctx, project, trigger, row, fieldRows.map(toCustomFieldDef))
+		);
 		return;
 	}
 	// 一括は課題が最大 100 件なので、webhook があるときだけ読む

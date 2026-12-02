@@ -8,6 +8,7 @@ import {
 	type DueKind,
 	type ListFilters
 } from '#lib/issue-filters.ts';
+import { visibleCustomValues, type CustomFieldDef, type CustomValues } from '#lib/custom-fields.ts';
 import { PRIORITIES, todayJst, type Priority } from '#lib/labels.ts';
 import { AppError } from '../errors';
 import { parse } from '../validation';
@@ -24,7 +25,8 @@ import {
 	toIssueListItems
 } from './issues';
 import { countQuery, onlyStatusFilter, pageIdsCond, statusCountQuery } from './issue-list';
-import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
+import { customFieldsQuery, listCustomFields, toCustomFieldDef } from './custom-fields';
+import { cachedByKey, checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { listIssueTypes, listMilestones, listCategories, listStatuses } from './issue-fields';
 import { listAssignableUsers, listProjects, requireProject, type ProjectRow } from './projects';
 
@@ -41,12 +43,13 @@ export async function listProjectSummaries(ctx: AppContext) {
 
 export async function getProjectDetail(ctx: AppContext, key: string) {
 	const p = await requireProject(ctx, key);
-	const [statuses, types, categories, milestones, members] = await Promise.all([
+	const [statuses, types, categories, milestones, members, customFields] = await Promise.all([
 		listStatuses(ctx, key),
 		listIssueTypes(ctx, key),
 		listCategories(ctx, key),
 		listMilestones(ctx, key),
-		listAssignableUsers(ctx.db, p.id)
+		listAssignableUsers(ctx.db, p.id),
+		listCustomFields(ctx, key)
 	]);
 	return {
 		...summary(ctx, p),
@@ -61,7 +64,17 @@ export async function getProjectDetail(ctx: AppContext, key: string) {
 			releaseDate: m.releaseDate,
 			completed: !!m.completedAt
 		})),
-		members: members.map(apiUser)
+		members: members.map(apiUser),
+		// type は CustomFieldType の名前のまま
+		customFields: customFields.map((f) => ({
+			id: f.id,
+			name: f.name,
+			type: f.type,
+			description: f.description,
+			required: f.required,
+			issueTypeIds: f.issueTypeIds,
+			items: f.items.map((it) => ({ id: it.id, name: it.name }))
+		}))
 	};
 }
 
@@ -81,6 +94,8 @@ export type ApiIssue = {
 	actualHours: number | null;
 	categoryIds: string[];
 	milestoneId: string | null;
+	/** 属性 ID → 値。この種別の課題に出す属性だけ（消した属性・選択肢は出ない） */
+	customFields: CustomValues;
 	url: string;
 	updatedAt: string;
 };
@@ -100,10 +115,16 @@ type IssueSource = {
 	actualHours: number | null;
 	categoryIds: string[];
 	milestoneId: string | null;
+	customValues: CustomValues;
 	updatedAt: Date;
 };
 
-export function apiIssue(ctx: AppContext, projectKey: string, i: IssueSource): ApiIssue {
+export function apiIssue(
+	ctx: AppContext,
+	projectKey: string,
+	i: IssueSource,
+	defs: CustomFieldDef[]
+): ApiIssue {
 	return {
 		key: `${projectKey}-${i.number}`,
 		number: i.number,
@@ -120,6 +141,7 @@ export function apiIssue(ctx: AppContext, projectKey: string, i: IssueSource): A
 		actualHours: i.actualHours,
 		categoryIds: i.categoryIds,
 		milestoneId: i.milestoneId,
+		customFields: visibleCustomValues(defs, i.typeId, i.customValues),
 		url: `${projectUrl(ctx, projectKey)}/issues/${i.number}`,
 		updatedAt: i.updatedAt.toISOString()
 	};
@@ -182,7 +204,7 @@ export async function listApiIssues(ctx: AppContext, key: string, query: URLSear
 	const { db } = ctx;
 	const where = listFilterConds(key, ofProject(db, key), filters);
 	const order = sortOrder(DEFAULT_ISSUE_SORT);
-	const [access, rows, [{ total }]] = await ctx.readBatch([
+	const [access, rows, [{ total }], fieldRows] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		// 人の索引から読むときは、1 ページ分の ID を先に選ぶ（課題一覧の listPageQuery と同じ）
 		readsByPerson(filters)
@@ -190,11 +212,13 @@ export async function listApiIssues(ctx: AppContext, key: string, query: URLSear
 			: issueListQuery(db, where, order).limit(limit).offset(offset),
 		onlyStatusFilter(filters)
 			? statusCountQuery(db, ofProject(db, key), filters.statuses)
-			: countQuery(db, where)
+			: countQuery(db, where),
+		cachedByKey(customFieldsQuery)(db, key)
 	]);
 	const p = checkProjectAccess(ctx, access);
+	const defs = fieldRows.map(toCustomFieldDef);
 	return {
-		items: toIssueListItems(rows).map((r) => apiIssue(ctx, p.key, r)),
+		items: toIssueListItems(rows).map((r) => apiIssue(ctx, p.key, r, defs)),
 		total,
 		limit,
 		offset
@@ -206,19 +230,23 @@ export async function getApiIssue(
 	key: string,
 	number: number
 ): Promise<ApiIssue & { description: string }> {
-	const { project: p, issue: i } = await getIssue(ctx, key, number);
+	const [{ project: p, issue: i }, defs] = await Promise.all([
+		getIssue(ctx, key, number),
+		listCustomFields(ctx, key)
+	]);
 	if (i.deletedAt) throw new AppError('not_found', '課題が見つかりません');
-	return apiIssueDetail(ctx, p.key, i);
+	return apiIssueDetail(ctx, p.key, i, defs);
 }
 
 /** getIssue の課題を API の課題の形（description を含む）に。削除した課題も変換する（Webhook の issue_deleted） */
 export function apiIssueDetail(
 	ctx: AppContext,
 	projectKey: string,
-	i: Awaited<ReturnType<typeof getIssue>>['issue']
+	i: Awaited<ReturnType<typeof getIssue>>['issue'],
+	defs: CustomFieldDef[]
 ): ApiIssue & { description: string } {
 	return {
-		...apiIssue(ctx, projectKey, { ...i, parentNumber: i.parent?.number ?? null }),
+		...apiIssue(ctx, projectKey, { ...i, parentNumber: i.parent?.number ?? null }, defs),
 		description: i.description
 	};
 }
@@ -287,7 +315,8 @@ const CREATE_KEYS = [
 	'estimatedHours',
 	'actualHours',
 	'categoryIds',
-	'milestoneId'
+	'milestoneId',
+	'customFields'
 ];
 // resolution は起票では受け付けない（起票時は未完了のため）
 const ALLOWED_KEYS = {

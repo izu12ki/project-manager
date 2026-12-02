@@ -6,6 +6,7 @@ import type { DB } from '../db';
 import { cachedRead } from '../db/cached-read';
 import { issue, user, watch } from '../db/schema';
 import { AppError } from '../errors';
+import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { categoriesQuery, issueTypesQuery, milestonesQuery, statusesQuery } from './issue-fields';
 import type { AssigneeRef } from './issues';
 import {
@@ -135,6 +136,7 @@ const statusesOf = cachedByKey(statusesQuery);
 const issueTypesOf = cachedByKey(issueTypesQuery);
 const categoriesOf = cachedByKey(categoriesQuery);
 const milestonesOf = cachedByKey(milestonesQuery);
+const customFieldsOf = cachedByKey(customFieldsQuery);
 
 /**
  * 課題の詳細画面に要る行をまとめて引く。
@@ -154,7 +156,8 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		categories,
 		milestones,
 		people,
-		watching
+		watching,
+		customFields
 	] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		issueRowRead(db, key, number),
@@ -165,7 +168,8 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		categoriesOf(db, key),
 		milestonesOf(db, key),
 		peopleOf(db, key, number),
-		watchingRead(db, { key, number, actorId: ctx.actor.id })
+		watchingRead(db, { key, number, actorId: ctx.actor.id }),
+		customFieldsOf(db, key)
 	]);
 
 	const project = checkProjectAccess(ctx, access);
@@ -205,6 +209,7 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		issueTypes,
 		categories,
 		milestones,
+		customFields: customFields.map(toCustomFieldDef),
 		/** 自分がこの課題をウォッチしているか */
 		watching: watching.length > 0
 	};

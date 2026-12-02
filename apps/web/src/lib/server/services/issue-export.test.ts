@@ -31,10 +31,12 @@ import {
 	exportCommentsQuery,
 	exportIssuesQuery,
 	getExportComments,
+	getExportCustomFields,
 	getExportIssues,
 	listExportIssueIds
 } from './issue-export';
 import { getIssueListRows } from './issue-list';
+import { createCustomField, listCustomFields } from './custom-fields';
 import { createIssue, deleteIssue } from './issues';
 
 describe('issue-export', () => {
@@ -178,6 +180,38 @@ describe('issue-export', () => {
 			expect(first.more).toBe(true);
 			expect(second.more).toBe(false);
 			expect([...first.ids, ...second.ids]).toEqual(all.ids);
+		});
+	});
+
+	describe('カスタム属性', () => {
+		it('課題の customValues と、属性の定義', async () => {
+			await createCustomField(as(admin), 'ACME', {
+				name: '重要度',
+				type: 'select',
+				items: [{ name: '高' }, { name: '低' }]
+			});
+			const [def] = await listCustomFields(as(admin), 'ACME');
+			await db
+				.update(issue)
+				.set({ customValues: { [def.id]: def.items[0].id } })
+				.where(eq(issue.id, idOf['ACME-1']));
+			const [one, two] = await getExportIssues(as(member), 'ACME', [
+				idOf['ACME-1'],
+				idOf['ACME-2']
+			]);
+			const byNumber = Object.fromEntries([one, two].map((i) => [i.number, i]));
+			expect(byNumber[1].customValues).toEqual({ [def.id]: def.items[0].id });
+			expect(byNumber[2].customValues).toEqual({});
+			expect(await getExportCustomFields(as(member), 'ACME')).toEqual([def]);
+		});
+
+		it('ゲストは定義を取れない', async () => {
+			await expect(getExportCustomFields(as(guest), 'ACME')).rejects.toEqual(
+				expect.objectContaining({ code: 'forbidden' })
+			);
+			await expect(getExportCustomFields(as(outsider), 'ACME')).rejects.toEqual(
+				expect.objectContaining({ code: 'not_found' })
+			);
 		});
 	});
 

@@ -36,9 +36,11 @@
 		X
 	} from '@lucide/svelte';
 	import { onMount, tick, untrack } from 'svelte';
+	import type { Attachment } from 'svelte/attachments';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { formatBytes } from '#lib/attachment-rules.ts';
 	import CommentReactions from '#lib/components/CommentReactions.svelte';
+	import CustomFieldInputs from '#lib/components/CustomFieldInputs.svelte';
 	import ConfirmAction from '#lib/components/ConfirmAction.svelte';
 	import MarkdownEditor from '#lib/components/MarkdownEditor.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
@@ -57,6 +59,11 @@
 		formatDateTime,
 		milestoneLabel
 	} from '#lib/labels.ts';
+	import {
+		changedCustomFields,
+		customFieldsFromForm,
+		visibleCustomValues
+	} from '#lib/custom-fields.ts';
 	import { toggleReactionIn } from '#lib/reactions.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import {
@@ -243,6 +250,15 @@
 		actualHours: issue.actualHours === null ? '' : String(issue.actualHours)
 	});
 	const perms = $derived(detail.perms);
+	// 種別の select で選んだ（まだ保存していない）種別。選んだ種別に出す属性を決める。保存したら課題の値に戻す
+	let pickedType = $state<{ issue: string; id: string }>();
+	const selectedTypeId = $derived(
+		(pickedType?.issue === issueKey ? pickedType.id : shown.typeId) || null
+	);
+	/** 選んでいる種別で出す属性の今の値（保存済み） */
+	const customValues = $derived(
+		visibleCustomValues(detail.customFields, selectedTypeId, issue.customValues)
+	);
 	// ウォッチの付け外しの結果。課題の詳細は取り直さない（本文の HTML をサーバーで作り直さないため）。
 	// 同じページで別の課題に切り替えたら使わないよう、課題キーと組にして持つ
 	let watchOverride = $state<{ issueKey: string; watching: boolean }>();
@@ -271,6 +287,20 @@
 	// チェックボックスを送る name（リモートフォームの配列フィールド）
 	const assigneeName = $derived(save.fields.assigneeIds.as('checkbox', 'x').name);
 	const categoryName = $derived(save.fields.categoryIds.as('checkbox', 'x').name);
+	const customFieldsName = $derived(save.fields.customFields.as('hidden', '').name);
+	/**
+	 * カスタム属性の欄は remote form が作った name ではないので、入力・フォーカスのイベントをフォームに伝えない
+	 * （伝えると remote form が name を解釈できず例外を出す）。値は dropUnchanged が送信のときに読む
+	 */
+	const isolateEvents: Attachment<HTMLElement> = (node) => {
+		const stop = (e: Event) => e.stopPropagation();
+		node.addEventListener('input', stop);
+		node.addEventListener('focusout', stop);
+		return () => {
+			node.removeEventListener('input', stop);
+			node.removeEventListener('focusout', stop);
+		};
+	};
 	const issueHref = (n: number) => `/projects/${projectKey}/issues/${n}`;
 
 	// 送るのは表示中の値から変えた項目だけにする。全項目を送ると、開いた後にタイムラインや
@@ -290,6 +320,23 @@
 				e.formData.delete(name);
 			}
 		}
+		// カスタム属性は、変えたものだけを JSON（{ 属性ID: 値 | null }）で 1 つの項目にして送る
+		// 欄は remote form の自前の name ではないので、送信用の項目から外して読む
+		const stripped = new FormData();
+		for (const [key, value] of [...e.formData.entries()]) {
+			if (!key.startsWith('cf:') && !key.startsWith('cfm:')) continue;
+			e.formData.delete(key);
+			stripped.append(key, value);
+		}
+		const changed = changedCustomFields(
+			detail.customFields,
+			selectedTypeId,
+			customValues,
+			customFieldsFromForm(stripped)
+		);
+		const customName = customFieldsName;
+		if (Object.keys(changed).length > 0) e.formData.set(customName, JSON.stringify(changed));
+		else e.formData.delete(customName);
 	}
 
 	async function deleteComment(commentId: string) {
@@ -368,6 +415,7 @@
 			try {
 				if (await submit()) {
 					editing = false;
+					pickedType = undefined;
 					saves++;
 					toast.success('保存しました');
 					onsaved?.();
@@ -379,6 +427,8 @@
 	>
 		<input {...save.fields.key.as('hidden', ref.key)} />
 		<input {...save.fields.number.as('hidden', ref.number)} />
+		<!-- 変えたカスタム属性の JSON を入れる欄（dropUnchanged が送信のときに値を決める） -->
+		<input {...save.fields.customFields.as('hidden', '')} />
 		<h2 class="card-title">属性</h2>
 		<div class="prop-list">
 			<div class="prop-row">
@@ -555,6 +605,17 @@
 					<span>時間</span>
 				</div>
 			</div>
+			<!-- 保存のたびに作り直す（チェックなどの入力の状態を、保存した値に合わせる） -->
+			{#key `${issueKey}-${saves}`}
+				<div class="contents" {@attach isolateEvents}>
+					<CustomFieldInputs
+						defs={detail.customFields}
+						typeId={selectedTypeId}
+						values={customValues}
+						disabled={!perms.edit}
+					/>
+				</div>
+			{/key}
 		</div>
 		{#if canSave || perms.edit}
 			<div class="flex flex-wrap items-center gap-2">
@@ -608,6 +669,7 @@
 						form={attrFormId}
 						disabled={!perms.edit}
 						onchange={(e) => {
+							pickedType = { issue: issueKey, id: e.currentTarget.value };
 							if (!editing) e.currentTarget.form?.requestSubmit();
 						}}
 					>
@@ -833,7 +895,7 @@
 										</div>
 									</div>
 									<ul class="change-list">
-										{#each h.changes as ch (ch.field)}
+										{#each h.changes as ch (ch.customFieldId ?? ch.field)}
 											<li class:full={ch.field === 'description'}>
 												{#if ch.field === 'description' && ch.from !== null && ch.to !== null}
 													{@const before = ch.from}
@@ -854,7 +916,9 @@
 													<!-- 差分の保存を始める前の履歴 -->
 													<span>本文を変更しました</span>
 												{:else}
-													<span class="change-field">{ISSUE_CHANGE_FIELD_LABEL[ch.field]}</span>
+													<span class="change-field">
+														{ch.label ?? ISSUE_CHANGE_FIELD_LABEL[ch.field]}
+													</span>
 													<span class="change-value">{ch.from ?? '未設定'}</span>
 													<span class="change-arrow" aria-label="から">→</span>
 													<span class="change-value">{ch.to ?? '未設定'}</span>

@@ -40,7 +40,8 @@ import {
 	listIssueTypes,
 	listMilestones
 } from './issue-fields';
-import { categoryIdsValue } from './issue-input';
+import { categoryIdsValue, issueSetValues } from './issue-input';
+import { createCustomField, listCustomFields, updateCustomField } from './custom-fields';
 import { HOURS_MESSAGE } from '#lib/hours.ts';
 import { listNotifications } from './notifications';
 import { listAssignableUsers, requireProject, setProjectArchived } from './projects';
@@ -1294,6 +1295,169 @@ describe('issues', () => {
 		const outsider = await seedUser(db, 'member', 'outsider');
 		await expect(listIssueChanges(as(outsider), 'ACME', 1)).rejects.toMatchObject({
 			code: 'not_found'
+		});
+	});
+
+	describe('カスタム属性', () => {
+		let bug: string, task: string, sev: string, env: string, a: string, b: string;
+		const values = async (n: number) => (await getIssue(as(member), 'ACME', n)).issue.customValues;
+
+		beforeEach(async () => {
+			const types = await listIssueTypes(as(admin), 'ACME');
+			bug = types.find((t) => t.name === 'バグ')!.id;
+			task = types.find((t) => t.name === 'タスク')!.id;
+			await createCustomField(as(admin), 'ACME', {
+				name: '重要度',
+				type: 'select',
+				required: true,
+				issueTypeIds: [bug],
+				items: [{ name: '高' }, { name: '低' }]
+			});
+			await createCustomField(as(admin), 'ACME', { name: '環境', type: 'text' });
+			const defs = await listCustomFields(as(admin), 'ACME');
+			const sevDef = defs.find((d) => d.name === '重要度')!;
+			sev = sevDef.id;
+			env = defs.find((d) => d.name === '環境')!.id;
+			[a, b] = sevDef.items.map((i) => i.id);
+		});
+
+		it('起票と更新で保存し、空で未設定に戻す', async () => {
+			await createIssue(as(member), 'ACME', {
+				title: 'A',
+				typeId: bug,
+				customFields: { [sev]: a, [env]: 'prod' }
+			});
+			expect(await values(1)).toEqual({ [sev]: a, [env]: 'prod' });
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [env]: '' } });
+			expect(await values(1)).toEqual({ [sev]: a });
+		});
+
+		it('値のエラーは customFields.<id> の項目エラー', async () => {
+			await expect(
+				createIssue(as(member), 'ACME', { title: 'A', typeId: bug, customFields: { [sev]: 'zz' } })
+			).rejects.toMatchObject({ fields: { [`customFields.${sev}`]: ['選択肢が見つかりません'] } });
+			await expect(
+				createIssue(as(member), 'ACME', { title: 'A', customFields: { nope: 'x' } })
+			).rejects.toMatchObject({
+				fields: { 'customFields.nope': ['カスタム属性が見つかりません'] }
+			});
+		});
+
+		it('必須: 起票で空なら 400、更新で空にすると 400、種別の変更で新しく出ても空のまま保存できる', async () => {
+			await expect(
+				createIssue(as(member), 'ACME', { title: 'A', typeId: bug })
+			).rejects.toMatchObject({
+				code: 'validation',
+				fields: { [`customFields.${sev}`]: ['「重要度」を入力してください'] }
+			});
+			await createIssue(as(member), 'ACME', { title: 'T', typeId: task });
+			await updateIssue(as(member), 'ACME', 1, { typeId: bug });
+			expect(await values(1)).toEqual({});
+			await createIssue(as(member), 'ACME', {
+				title: 'B',
+				typeId: bug,
+				customFields: { [sev]: a }
+			});
+			await expect(
+				updateIssue(as(member), 'ACME', 2, { customFields: { [sev]: null } })
+			).rejects.toMatchObject({
+				code: 'validation',
+				fields: { [`customFields.${sev}`]: ['「重要度」を入力してください'] }
+			});
+		});
+
+		it('種別を変える更新は変えた後の種別で確かめる', async () => {
+			await createIssue(as(member), 'ACME', { title: 'T', typeId: task });
+			await updateIssue(as(member), 'ACME', 1, { typeId: bug, customFields: { [sev]: b } });
+			expect(await values(1)).toEqual({ [sev]: b });
+			await createIssue(as(member), 'ACME', { title: 'T2', typeId: task });
+			await expect(
+				updateIssue(as(member), 'ACME', 2, { customFields: { [sev]: b } })
+			).rejects.toMatchObject({
+				fields: { [`customFields.${sev}`]: ['この種別の課題には使えないカスタム属性です'] }
+			});
+		});
+
+		it('種別を変えて出なくなった値は残る', async () => {
+			await createIssue(as(member), 'ACME', {
+				title: 'A',
+				typeId: bug,
+				customFields: { [sev]: a }
+			});
+			await updateIssue(as(member), 'ACME', 1, { typeId: task });
+			await updateIssue(as(member), 'ACME', 1, { typeId: bug });
+			expect((await values(1))[sev]).toBe(a);
+		});
+
+		it('変更履歴は属性ごと。同じ値は変更にならない', async () => {
+			await createIssue(as(member), 'ACME', {
+				title: 'A',
+				typeId: bug,
+				customFields: { [sev]: a, [env]: 'prod' }
+			});
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [env]: 'stg', [sev]: a } });
+			const changes = await listIssueChanges(as(member), 'ACME', 1);
+			expect(changes.map((c) => c.changes)).toEqual([
+				[{ field: 'customField', customFieldId: env, label: '環境', from: 'prod', to: 'stg' }]
+			]);
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [env]: 'stg' } });
+			expect(await listIssueChanges(as(member), 'ACME', 1)).toHaveLength(1);
+		});
+
+		it('文章の改行が CRLF でも LF で保存済みなら変更にならない', async () => {
+			await createCustomField(as(admin), 'ACME', { name: 'メモ', type: 'textarea' });
+			const memo = (await listCustomFields(as(admin), 'ACME')).find((d) => d.name === 'メモ')!.id;
+			await createIssue(as(member), 'ACME', { title: 'A', customFields: { [memo]: 'a\nb' } });
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [memo]: 'a\r\nb' } });
+			expect(await listIssueChanges(as(member), 'ACME', 1)).toHaveLength(0);
+		});
+
+		it('issueSetValues は変えたキーだけ書く', async () => {
+			await createIssue(as(member), 'ACME', { title: 'A', customFields: { [env]: 'prod' } });
+			const [row] = await db.select().from(issueTable);
+			await db
+				.update(issueTable)
+				.set({ customValues: { [env]: 'x', [sev]: a } })
+				.where(eq(issueTable.id, row.id));
+			await db
+				.update(issueTable)
+				.set(issueSetValues(row.projectId, { customValues: { [env]: 'y' } }))
+				.where(eq(issueTable.id, row.id));
+			const [after] = await db.select().from(issueTable).where(eq(issueTable.id, row.id));
+			expect(after.customValues).toEqual({ [env]: 'y', [sev]: a });
+		});
+
+		it('見えている値と比べる: 選択肢の並べ替え・削除では変更にならない', async () => {
+			await createCustomField(as(admin), 'ACME', {
+				name: '対象',
+				type: 'multiSelect',
+				items: [{ name: 'X' }, { name: 'Y' }]
+			});
+			const multi = (await listCustomFields(as(admin), 'ACME')).find((d) => d.name === '対象')!;
+			const [x, y] = multi.items.map((i) => i.id);
+			await createIssue(as(member), 'ACME', {
+				title: 'A',
+				typeId: bug,
+				customFields: { [sev]: a, [multi.id]: [x, y] }
+			});
+			await updateCustomField(as(admin), 'ACME', multi.id, {
+				name: '対象',
+				items: [
+					{ id: y, name: 'Y' },
+					{ id: x, name: 'X' }
+				]
+			});
+			const reordered = (await listCustomFields(as(admin), 'ACME')).find((d) => d.id === multi.id)!;
+			expect(reordered.items.map((it) => it.id)).toEqual([y, x]);
+			// API が見せる値（選択肢の順）をそのまま送り返しても変更にならない
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [multi.id]: [y, x] } });
+			// 必須の単一リストの選択肢を消すと画面では未設定。null を送っても変更にならず 400 にもならない
+			await updateCustomField(as(admin), 'ACME', sev, {
+				name: '重要度',
+				items: [{ id: b, name: '低' }]
+			});
+			await updateIssue(as(member), 'ACME', 1, { customFields: { [sev]: null } });
+			expect(await listIssueChanges(as(member), 'ACME', 1)).toEqual([]);
 		});
 	});
 });

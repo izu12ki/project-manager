@@ -12,6 +12,7 @@ import {
 	type BacklogIssueRow,
 	type IssueImportResult
 } from '#lib/backlog-issues.ts';
+import { appliesTo, parseCustomValueCsv, type CustomValues } from '#lib/custom-fields.ts';
 import { parseHours } from '#lib/hours.ts';
 import { INITIAL_STATUS, RESOLUTION_LABEL, type Resolution } from '#lib/labels.ts';
 import { authorize, type Role } from '../authz';
@@ -30,8 +31,10 @@ import {
 } from '../db/schema';
 import { AppError } from '../errors';
 import { DateOrEmptySchema, parse } from '../validation';
+import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { tailPositions } from './issue-bulk';
 import { categoryIdsValue } from './issue-input';
+import { byProjectId } from './project-access';
 import { assertWritable, forgetProject, requireProject, type ProjectRow } from './projects';
 import { UNKNOWN_USER_ID, unknownUserInsert } from './users';
 
@@ -77,6 +80,8 @@ export interface IssueImportPlan {
 	alreadyImported: string[];
 	/** 値を本文末尾に残す知らない列（カスタム属性など）の名前。取り込む行で最初に出た順 */
 	extraColumns: string[];
+	/** 同じ名前のカスタム属性がある列の名前（値のある列だけ。取り込む行で最初に出た順）。入らない値があった列は extraColumns にも出る */
+	customFieldColumns: string[];
 }
 
 const TITLE_MAX = 200;
@@ -266,6 +271,10 @@ export interface PreparedIssue {
 	parentNote: string | null;
 	/** Backlog の番号をそのまま使うときの番号。null は続きの番号を振る */
 	number: number | null;
+	/** カスタム属性に入れる値（キーは属性の ID） */
+	customValues: CustomValues;
+	/** 属性に入らず、本文の移行情報に残す知らない列 */
+	extra: BacklogIssueRow['extra'];
 }
 
 export interface BuiltImport {
@@ -313,63 +322,76 @@ export async function buildImport(
 	};
 	const wantedNumbers = valid.map(ownNumber).filter((x) => x !== null);
 
-	const [statuses, types, categories, milestones, users, members, pending, imported, taken] =
-		await Promise.all([
-			ctx.db
-				.select({ key: issueStatus.key, name: issueStatus.name, position: issueStatus.position })
-				.from(issueStatus)
-				.where(eq(issueStatus.projectId, p.id)),
-			ctx.db
-				.select({ id: issueType.id, name: issueType.name, position: issueType.position })
-				.from(issueType)
-				.where(eq(issueType.projectId, p.id)),
-			ctx.db
-				.select({ id: category.id, name: category.name })
-				.from(category)
-				.where(eq(category.projectId, p.id))
-				.orderBy(asc(category.createdAt), asc(category.id)),
-			ctx.db
-				.select({ id: milestone.id, name: milestone.name })
-				.from(milestone)
-				.where(eq(milestone.projectId, p.id)),
-			ctx.db
-				.select({ id: user.id, name: user.name, email: user.email, role: user.role })
-				.from(user)
-				.where(and(isNull(user.disabledAt), ne(user.id, UNKNOWN_USER_ID)))
-				.orderBy(asc(user.name), asc(user.email)),
-			ctx.db
-				.select({ userId: projectMember.userId })
-				.from(projectMember)
-				.where(eq(projectMember.projectId, p.id)),
-			ctx.db
-				.select({ name: invitation.name })
-				.from(invitation)
-				.where(
-					and(
-						isNull(invitation.acceptedAt),
-						gte(invitation.expiresAt, new Date()),
-						isNotNull(invitation.name)
-					)
-				),
-			lookupKeys.length === 0
-				? Promise.resolve([])
-				: ctx.db
-						.select({
-							id: issue.id,
-							backlogKey: issue.backlogKey,
-							parentId: issue.parentId,
-							deletedAt: issue.deletedAt
-						})
-						.from(issue)
-						.where(and(eq(issue.projectId, p.id), inList(issue.backlogKey, lookupKeys))),
-			// 削除した課題も番号を持ち続けるので含める
-			wantedNumbers.length === 0
-				? Promise.resolve([])
-				: ctx.db
-						.select({ number: issue.number })
-						.from(issue)
-						.where(and(eq(issue.projectId, p.id), inList(issue.number, wantedNumbers)))
-		]);
+	const [
+		statuses,
+		types,
+		categories,
+		milestones,
+		users,
+		members,
+		pending,
+		imported,
+		taken,
+		fieldRows
+	] = await Promise.all([
+		ctx.db
+			.select({ key: issueStatus.key, name: issueStatus.name, position: issueStatus.position })
+			.from(issueStatus)
+			.where(eq(issueStatus.projectId, p.id)),
+		ctx.db
+			.select({ id: issueType.id, name: issueType.name, position: issueType.position })
+			.from(issueType)
+			.where(eq(issueType.projectId, p.id)),
+		ctx.db
+			.select({ id: category.id, name: category.name })
+			.from(category)
+			.where(eq(category.projectId, p.id))
+			.orderBy(asc(category.createdAt), asc(category.id)),
+		ctx.db
+			.select({ id: milestone.id, name: milestone.name })
+			.from(milestone)
+			.where(eq(milestone.projectId, p.id)),
+		ctx.db
+			.select({ id: user.id, name: user.name, email: user.email, role: user.role })
+			.from(user)
+			.where(and(isNull(user.disabledAt), ne(user.id, UNKNOWN_USER_ID)))
+			.orderBy(asc(user.name), asc(user.email)),
+		ctx.db
+			.select({ userId: projectMember.userId })
+			.from(projectMember)
+			.where(eq(projectMember.projectId, p.id)),
+		ctx.db
+			.select({ name: invitation.name })
+			.from(invitation)
+			.where(
+				and(
+					isNull(invitation.acceptedAt),
+					gte(invitation.expiresAt, new Date()),
+					isNotNull(invitation.name)
+				)
+			),
+		lookupKeys.length === 0
+			? Promise.resolve([])
+			: ctx.db
+					.select({
+						id: issue.id,
+						backlogKey: issue.backlogKey,
+						parentId: issue.parentId,
+						deletedAt: issue.deletedAt
+					})
+					.from(issue)
+					.where(and(eq(issue.projectId, p.id), inList(issue.backlogKey, lookupKeys))),
+		// 削除した課題も番号を持ち続けるので含める
+		wantedNumbers.length === 0
+			? Promise.resolve([])
+			: ctx.db
+					.select({ number: issue.number })
+					.from(issue)
+					.where(and(eq(issue.projectId, p.id), inList(issue.number, wantedNumbers))),
+		customFieldsQuery(ctx.db, byProjectId(p.id))
+	]);
+	const fieldDefs = fieldRows.map(toCustomFieldDef);
+	const fieldByName = new Map(fieldDefs.map((f) => [f.name, f]));
 
 	// ---- 分類項目（なければ作る。作る順はキー ID 順で最初に出た順） ----
 	const newStatuses: BuiltImport['newStatuses'] = [];
@@ -408,18 +430,34 @@ export async function buildImport(
 	const prepared = valid.map((r): PreparedIssue => {
 		const categoryIds = r.categories.map(categorySet.idOf);
 		const own = ownNumber(r);
+		const typeId = r.type ? typeSet.idOf(r.type) : null;
+		// 名前（trim）が属性と一致し、その種別に出す属性で、読める値は属性へ。それ以外は本文に残す。
+		// この取り込みで作る種別は、どの属性の出す種別にも入っていないので、出す種別を決めていない属性だけ当たる
+		const customValues: CustomValues = {};
+		const extra: BacklogIssueRow['extra'] = [];
+		for (const x of r.extra) {
+			const def = fieldByName.get(x.name.trim());
+			const value =
+				def && appliesTo(def, typeId) && !(def.id in customValues)
+					? parseCustomValueCsv(def, x.value)
+					: null;
+			if (def && value !== null) customValues[def.id] = value;
+			else extra.push(x);
+		}
 		return {
 			id: uuidv7(),
 			row: r,
 			statusKey: statusOf(r.status),
-			typeId: r.type ? typeSet.idOf(r.type) : null,
+			typeId,
 			categoryIds,
 			milestoneId: r.milestones[0] ? milestoneSet.idOf(r.milestones[0]) : null,
 			priority: BACKLOG_PRIORITY[r.priority] ?? 'none',
 			resolution: RESOLUTION_BY_LABEL.get(r.resolution) ?? null,
 			parentId: null,
 			parentNote: null,
-			number: own !== null && !takenNumbers.has(own) ? own : null
+			number: own !== null && !takenNumbers.has(own) ? own : null,
+			customValues,
+			extra
 		};
 	});
 
@@ -525,7 +563,14 @@ export async function buildImport(
 			.filter((r) => importedByKey.has(r.key))
 			.map((r) => r.key)
 			.sort(),
-		extraColumns: [...new Set(valid.flatMap((r) => r.extra.map((x) => x.name)))]
+		extraColumns: [...new Set(prepared.flatMap((it) => it.extra.map((x) => x.name)))],
+		customFieldColumns: [
+			...new Set(
+				valid.flatMap((r) =>
+					r.extra.map((x) => x.name.trim()).filter((name) => fieldByName.has(name))
+				)
+			)
+		]
 	};
 	return {
 		plan,
@@ -641,11 +686,15 @@ export async function importIssues(
 				it.number ??
 				sql`max((select ${project.nextIssueNumber} from ${project} where ${project.id} = ${p.id}), ${renumberFrom}) + ${sql.raw(String(renumberedCount++))}`,
 			title: clipTitle(r.title),
-			description: composeDescription(r, {
-				reporterName: reporter ? null : r.reporter || null,
-				assigneeName: assignee ? null : r.assignee || null,
-				parentKey: it.parentNote
-			}),
+			description: composeDescription(
+				{ ...r, extra: it.extra },
+				{
+					reporterName: reporter ? null : r.reporter || null,
+					assigneeName: assignee ? null : r.assignee || null,
+					parentKey: it.parentNote
+				}
+			),
+			customValues: it.customValues,
 			typeId: it.typeId,
 			status: it.statusKey,
 			resolution: it.resolution,

@@ -215,8 +215,8 @@ describe('レイアウトの後の remote query', () => {
 			getIssueDetailRows(ctx, 'ACME', 1),
 			visibleProjectKeys(ctx)
 		]);
-		// 課題・子課題・担当者の候補・カテゴリー・マイルストーン・担当者の名前・自分のウォッチ
-		expect(sent).toEqual([7]);
+		// 課題・子課題・担当者の候補・カテゴリー・マイルストーン・担当者の名前・自分のウォッチ・カスタム属性
+		expect(sent).toEqual([8]);
 		expect(rows.issue.title).toBe('課題');
 		expect(rows.statuses.length).toBeGreaterThan(0);
 		expect([...keys]).toEqual(['ACME']);

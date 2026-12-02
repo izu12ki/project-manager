@@ -22,6 +22,8 @@ import {
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import { importIssues, planIssueImport, type IssueImportPlan } from './issue-import';
 import { listCategories } from './issue-fields';
+import { createCustomField, listCustomFields } from './custom-fields';
+import { listIssueTypes } from './issue-fields';
 import { createIssue } from './issues';
 import { unknownUserInsert } from './users';
 
@@ -106,7 +108,8 @@ describe('issue-import: plan', () => {
 			},
 			rowErrors: [{ rowNumber: 8, key: 'DEMO-7', reason: '件名がありません' }],
 			alreadyImported: [],
-			extraColumns: []
+			extraColumns: [],
+			customFieldColumns: []
 		});
 	});
 
@@ -496,6 +499,94 @@ describe('issue-import: run', () => {
 				'- Backlog から移行: DEMO-1\n- 顧客: 架空商事\n- 見積額: 1,000\n\n  税別'
 			].join('\n\n')
 		);
+	});
+
+	describe('カスタム属性', () => {
+		/** 重要度（単一リスト・出す種別なし）と数量（数値）を作る */
+		async function setup(extra: Parameters<typeof createCustomField>[2][] = []) {
+			await createCustomField(ctx(), 'DEMO', {
+				name: '重要度',
+				type: 'select',
+				items: [{ name: '高' }, { name: '低' }]
+			});
+			await createCustomField(ctx(), 'DEMO', { name: '数量', type: 'number' });
+			for (const e of extra) await createCustomField(ctx(), 'DEMO', e);
+			return listCustomFields(ctx(), 'DEMO');
+		}
+
+		it('名前の合う列の値は属性に入り、入らない値と合わない列は本文の移行情報に残る', async () => {
+			const [sev, qty] = await setup();
+			const rows = [
+				row({
+					extra: [
+						{ name: '重要度', value: '高' },
+						{ name: '数量', value: '1,000' },
+						{ name: 'メモ', value: 'x' }
+					]
+				})
+			];
+			const p = await planIssueImport(ctx(), 'DEMO', { rows });
+			expect(p.customFieldColumns).toEqual(['重要度', '数量']);
+			expect(p.extraColumns).toEqual(['数量', 'メモ']);
+			await run(rows);
+			const [one] = await db.select().from(issue);
+			expect(one.customValues).toEqual({ [sev.id]: sev.items[0].id });
+			expect(one.customValues).not.toHaveProperty(qty.id);
+			expect(one.description).toContain('- 数量: 1,000');
+			expect(one.description).toContain('- メモ: x');
+			expect(one.description).not.toContain('- 重要度: 高');
+		});
+
+		it('読める数値は属性に入れる', async () => {
+			const [, qty] = await setup();
+			await run([row({ extra: [{ name: ' 数量 ', value: '12.5' }] })]);
+			const [one] = await db.select().from(issue);
+			expect(one.customValues).toEqual({ [qty.id]: 12.5 });
+			expect(one.description).not.toContain('数量');
+		});
+
+		it('その課題の種別に出さない属性の値は本文に残す', async () => {
+			const bug = (await listIssueTypes(ctx(), 'DEMO')).find((t) => t.name === 'バグ')!;
+			const defs = await setup([{ name: '再現手順', type: 'text', issueTypeIds: [bug.id] }]);
+			const steps = defs[2];
+			await run([
+				row({ title: 'バグ課題', type: 'バグ', extra: [{ name: '再現手順', value: 'A' }] }),
+				row({ title: '種別なし', extra: [{ name: '再現手順', value: 'B' }] }),
+				// この取り込みで作る種別には、出す種別を指定した属性は当たらない
+				row({ title: '新種別', type: '調査', extra: [{ name: '再現手順', value: 'C' }] })
+			]);
+			const byTitle = new Map((await db.select().from(issue)).map((i) => [i.title, i]));
+			expect(byTitle.get('バグ課題')!.customValues).toEqual({ [steps.id]: 'A' });
+			expect(byTitle.get('バグ課題')!.description).not.toContain('- 再現手順');
+			expect(byTitle.get('種別なし')!.customValues).toEqual({});
+			expect(byTitle.get('種別なし')!.description).toContain('- 再現手順: B');
+			expect(byTitle.get('新種別')!.customValues).toEqual({});
+			expect(byTitle.get('新種別')!.description).toContain('- 再現手順: C');
+		});
+
+		it('取り込みでは必須を確かめない', async () => {
+			await setup([{ name: '必須の項目', type: 'text', required: true }]);
+			await run([row()]);
+			const [one] = await db.select().from(issue);
+			expect(one.customValues).toEqual({});
+		});
+
+		it('複数リストは空白入りの `A, B` も選択肢として読み、選択肢にない名前は本文に残す', async () => {
+			const defs = await setup([
+				{ name: '確認', type: 'multiSelect', items: [{ name: 'A' }, { name: 'B' }] }
+			]);
+			const check = defs[2];
+			await run([
+				row({ title: '読める', extra: [{ name: '確認', value: 'A, B' }] }),
+				row({ title: '読めない', extra: [{ name: '確認', value: 'A,Z' }] })
+			]);
+			const byTitle = new Map((await db.select().from(issue)).map((i) => [i.title, i]));
+			expect(byTitle.get('読める')!.customValues).toEqual({
+				[check.id]: check.items.map((it) => it.id)
+			});
+			expect(byTitle.get('読めない')!.customValues).toEqual({});
+			expect(byTitle.get('読めない')!.description).toContain('- 確認: A,Z');
+		});
 	});
 
 	it('分けて取り込むと、前回の課題を親にし、子課題の子にはしない', async () => {

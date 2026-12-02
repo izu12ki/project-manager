@@ -306,6 +306,17 @@
 				</div>
 			{/if}
 
+			{#if plan.customFieldColumns.length > 0}
+				<div class="grid gap-1" data-testid="issue-import-custom-field-columns">
+					<p class="m-0 text-[0.8125rem] font-medium">カスタム属性に入れる列</p>
+					<p class="m-0 text-[0.8125rem]">
+						{plan.customFieldColumns.join(
+							'、'
+						)}（同じ名前のカスタム属性に入れます。選択肢にない値などは、属性に入れず本文の末尾に残します）
+					</p>
+				</div>
+			{/if}
+
 			{#if plan.extraColumns.length > 0}
 				<div class="grid gap-1" data-testid="issue-import-extra-columns">
 					<p class="m-0 text-[0.8125rem] font-medium">本文の末尾に残す列</p>

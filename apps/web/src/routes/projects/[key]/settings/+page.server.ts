@@ -2,6 +2,12 @@ import { error, redirect } from '@sveltejs/kit';
 import { appContext } from '#lib/server/context.ts';
 import { handleAction, handleLoad } from '#lib/server/errors.ts';
 import {
+	createCustomField,
+	deleteCustomField,
+	moveCustomField,
+	updateCustomField
+} from '#lib/server/services/custom-fields.ts';
+import {
 	createInvitation,
 	reissueInvitation,
 	revokeInvitation
@@ -46,8 +52,16 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 	const ctx = appContext(locals);
 	if (ctx.actor.role !== 'admin') error(404, 'Not found');
 	return handleLoad(async () => {
-		const { members, users, invitations, issueTypes, categories, milestones, webhooks } =
-			await getProjectSettingsRows(ctx, params.key);
+		const {
+			members,
+			users,
+			invitations,
+			issueTypes,
+			categories,
+			milestones,
+			customFields,
+			webhooks
+		} = await getProjectSettingsRows(ctx, params.key);
 		const memberIds = new Set(members.map((m) => m.id));
 		const candidates = users.filter(
 			(u) => !u.disabledAt && u.role !== 'admin' && !memberIds.has(u.id)
@@ -59,6 +73,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			issueTypes,
 			categories,
 			milestones,
+			customFields,
 			webhooks
 		};
 	});
@@ -70,6 +85,20 @@ const webhookOf = async (request: Request) => {
 	const fd = await request.formData();
 	const { id = '', ...rest } = formObject(fd);
 	return { id, input: { ...rest, events: fd.getAll('events').map(String) } };
+};
+/** カスタム属性のフォーム。出す種別と選択肢は同じ名前が並ぶので getAll で集める（名前が空の選択肢は捨てる） */
+const customFieldOf = async (request: Request) => {
+	const fd = await request.formData();
+	const { id = '', ...rest } = formObject(fd);
+	const itemIds = fd.getAll('itemId').map(String);
+	const items = fd
+		.getAll('itemName')
+		.map((name, i) => ({ id: itemIds[i] || undefined, name: String(name) }))
+		.filter((it) => it.name.trim() !== '');
+	return {
+		id,
+		input: { ...rest, issueTypeIds: fd.getAll('issueTypeIds').map(String), items }
+	};
 };
 const moveOf = async (request: Request) => {
 	const fd = await request.formData();
@@ -184,6 +213,30 @@ export const actions: Actions = {
 		const { id, dir } = await moveOf(request);
 		return handleAction(async () => {
 			await moveIssueType(appContext(locals), params.key, id, dir);
+		});
+	},
+	addCustomField: async ({ request, locals, params }) => {
+		const { input } = await customFieldOf(request);
+		return handleAction(async () => {
+			await createCustomField(appContext(locals), params.key, input);
+		});
+	},
+	updateCustomField: async ({ request, locals, params }) => {
+		const { id, input } = await customFieldOf(request);
+		return handleAction(async () => {
+			await updateCustomField(appContext(locals), params.key, id, input);
+		});
+	},
+	deleteCustomField: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			await deleteCustomField(appContext(locals), params.key, id);
+		});
+	},
+	moveCustomField: async ({ request, locals, params }) => {
+		const { id, dir } = await moveOf(request);
+		return handleAction(async () => {
+			await moveCustomField(appContext(locals), params.key, id, dir);
 		});
 	},
 	addCategory: async ({ request, locals, params }) => {

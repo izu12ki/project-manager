@@ -92,10 +92,22 @@ curl -sS "$PM_API_URL/api/v1/me" -H "Authorization: Bearer $PM_API_KEY"
       "completed": false
     }
   ],
-  "members": [{ "id": "u1", "name": "佐藤" }]
+  "members": [{ "id": "u1", "name": "佐藤" }],
+  "customFields": [
+    {
+      "id": "f1",
+      "name": "重要度",
+      "type": "select",
+      "description": "",
+      "required": false,
+      "issueTypeIds": [],
+      "items": [{ "id": "i1", "name": "高" }]
+    }
+  ]
 }
 ```
 
+- `customFields` はカスタム属性の定義（設定の順）。`type` は `text` / `textarea` / `number` / `date` / `select` / `multiSelect` / `checkbox` / `radio`。`items` は選択肢を持つ形式だけ入る。`issueTypeIds` が `[]` ならすべての課題に出る。それ以外はその種別の課題だけに出る。
 - `milestones[].releaseDate` は `null` になりうる。`completed: true` のマイルストーンは新しく割り当てられない。
 - `members` は担当者に指定できる人。
 
@@ -152,6 +164,7 @@ curl -sS "$PM_API_URL/api/v1/me" -H "Authorization: Bearer $PM_API_KEY"
       "actualHours": null,
       "categoryIds": [],
       "milestoneId": null,
+      "customFields": { "f1": "i1" },
       "url": "https://.../projects/PROJ/issues/12",
       "updatedAt": "2026-10-25T01:23:45.000Z"
     }
@@ -297,12 +310,24 @@ curl -sS -X POST "$PM_API_URL/api/v1/projects/PROJ/issues/12/comments" \
 | `actualHours`    | number | 任意                | 任意 | 実績時間（時間）。0〜9999.99、小数 2 桁まで。`null` で未設定                                                                             |
 | `categoryIds`    | array  | 任意                | 任意 | カテゴリーの ID の配列。重複は 1 つにまとめる。`null` か `[]` でカテゴリーなし。更新では配列全体を置き換える                             |
 | `milestoneId`    | string | 任意                | 任意 | マイルストーンの ID。完了済みは指定できない。`null` で未設定                                                                             |
+| `customFields`   | object | 任意                | 任意 | 属性 ID → 値。形式ごとの値は下の表。`null`・空文字・`[]` で未設定。更新は送ったキーだけ変わる（送らない属性はそのまま）                  |
 
 - `startDate` が `dueDate` より後なら 400（`開始日は期限日以前の日付にしてください`）。更新では、片方だけ送っても現在の値と合わせて検証する。
 - `estimatedHours`・`actualHours` が範囲外・小数 3 桁以上なら 400（`時間は0〜9999.99の数で、小数は2桁までにしてください`）。
 - 存在しない ID やキーは 400（例: `課題種別が見つかりません`、`ステータスが見つかりません`）。
 - 一括更新の要素では、`number` 以外が変更する項目になる。
 - 一括起票では、同じリクエストで起票する課題を `parentNumber` に指定できない（番号が未確定のため）。親を先に起票してから子を起票する。
+- `customFields` の値は形式ごとに次のとおり。
+
+  | 形式                         | 値                                      |
+  | ---------------------------- | --------------------------------------- |
+  | `text` / `textarea` / `date` | 文字列（日付は `YYYY-MM-DD`）           |
+  | `number`                     | 数（整数 12 桁・小数 4 桁まで。負も可） |
+  | `select` / `radio`           | 選択肢の ID                             |
+  | `multiSelect` / `checkbox`   | 選択肢の ID の配列                      |
+
+- `customFields` に知らない属性 ID・選択肢 ID、その課題の種別に出ない属性を送ると 400（`fields` のキーは `customFields.<属性 ID>`）。必須の属性は、起票で空にすると 400（`「<属性名>」を入力してください`）。更新でも、必須の属性を空にするときは 400。`customFields` 自体に `null` は送れない（オブジェクトだけ）。
+- 応答の `customFields` は、その課題に出す属性の値だけ（値のない属性、消した属性・選択肢は入らない）。
 - 応答の `assignees` は担当者の配列（未担当は `[]`）、`categoryIds` はカテゴリーの ID の配列（なしは `[]`）、`parentNumber` は親課題の番号（子課題でなければ `null`）。
 
 ## 画面の URL

@@ -1,6 +1,15 @@
 // 課題一覧の CSV 出力。Backlog の課題 CSV と同じ列・書き方で組み立てる（Backlog 用に作った Excel の表やマクロが使えるように）。
 // ブラウザで使う（$lib/server を import しない）。日時はブラウザのローカル時刻で書く（取り込みの読み方と同じ）。
+import { BACKLOG_EXPORT_COLUMNS } from './backlog-export-columns';
+import {
+	customValueCsv,
+	visibleCustomValues,
+	type CustomFieldDef,
+	type CustomValues
+} from './custom-fields';
 import { PRIORITY_LABEL, RESOLUTION_LABEL, type Priority, type Resolution } from './labels';
+
+export { BACKLOG_EXPORT_COLUMNS };
 
 export interface ExportProject {
 	id: string;
@@ -38,6 +47,8 @@ export interface ExportIssue {
 	updatedAt: Date;
 	attachmentCount: number;
 	commentCount: number;
+	/** カスタム属性の値（出さない値も含む。CSV にするときに落とす） */
+	customValues: CustomValues;
 }
 
 export interface ExportComment {
@@ -46,46 +57,6 @@ export interface ExportComment {
 	body: string;
 	createdAt: Date;
 }
-
-/** Backlog の課題 CSV の列（コメント列の前まで）。この後に「コメント1」〜「コメントN」が続く */
-export const BACKLOG_EXPORT_COLUMNS = [
-	'ID',
-	'プロジェクトID',
-	'プロジェクト名',
-	'キーID',
-	'キー',
-	'種別ID',
-	'種別',
-	'カテゴリーID',
-	'カテゴリー名',
-	'バージョンID',
-	'発生バージョン',
-	'件名',
-	'詳細',
-	'状態ID',
-	'状態',
-	'優先度ID',
-	'優先度',
-	'マイルストーンID',
-	'マイルストーン',
-	'完了理由ID',
-	'完了理由',
-	'担当者ID',
-	'担当者',
-	'登録者ID',
-	'登録者',
-	'登録日',
-	'親課題キー',
-	'開始日',
-	'期限日',
-	'予定時間',
-	'実績時間',
-	'更新者ID',
-	'更新者',
-	'更新日',
-	'添付',
-	'共有'
-] as const;
 
 type Column = (typeof BACKLOG_EXPORT_COLUMNS)[number];
 
@@ -157,23 +128,29 @@ function issueCells(p: ExportProject, i: ExportIssue): Record<Column, string> {
 export function backlogExportCsv(
 	project: ExportProject,
 	issues: ExportIssue[],
-	comments: ReadonlyMap<string, ExportComment[]>
+	comments: ReadonlyMap<string, ExportComment[]>,
+	customFields: CustomFieldDef[] = []
 ): string {
 	const commentColumns = Math.max(0, ...issues.map((i) => comments.get(i.id)?.length ?? 0));
 	const header = [
 		...BACKLOG_EXPORT_COLUMNS,
-		...Array.from({ length: commentColumns }, (_, n) => `コメント${n + 1}`)
+		...Array.from({ length: commentColumns }, (_, n) => `コメント${n + 1}`),
+		// カスタム属性の列はコメント列の後ろ（設定の順）
+		...customFields.map((f) => f.name)
 	];
 	const lines = [header.map(cell).join(',')];
 	for (const i of issues) {
 		const values = issueCells(project, i);
 		const own = comments.get(i.id) ?? [];
+		const shown = visibleCustomValues(customFields, i.typeId, i.customValues);
 		const row = [
 			...BACKLOG_EXPORT_COLUMNS.map((c) => values[c]),
 			...Array.from({ length: commentColumns }, (_, n) => {
 				const c = own[n];
 				return c ? `${dateTime(c.createdAt)} ${c.authorName}\n${c.body}` : '';
-			})
+			}),
+			// その課題の種別に出さない属性・消した選択肢は空
+			...customFields.map((f) => customValueCsv(f, shown[f.id]))
 		];
 		lines.push(row.map(cell).join(','));
 	}

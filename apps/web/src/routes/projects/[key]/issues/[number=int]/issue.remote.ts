@@ -1,9 +1,11 @@
 import * as v from 'valibot';
 import { command, form, query } from '$app/server';
 import { attachmentUrl, isSafeImage } from '#lib/attachment-rules.ts';
+import { existingCustomValues } from '#lib/custom-fields.ts';
 import { can } from '#lib/server/authz.ts';
 import { renderMarkdown } from '#lib/markdown/render.ts';
 import { getUnreadCount } from '#lib/notifications.remote.ts';
+import { AppError } from '#lib/server/errors.ts';
 import { remoteContext, runCommand, runForm, runQuery } from '#lib/server/remote-helpers.ts';
 import { deleteAttachment, getAttachmentRows } from '#lib/server/services/attachments.ts';
 import {
@@ -31,6 +33,21 @@ const IssueRef = v.object({
 const IssueRefFields = IssueRef.entries;
 const opt = v.optional(v.string());
 
+/** 画面が送る customFields（JSON の文字列）をオブジェクトにする。壊れていれば 400（runForm と同じ AppError） */
+function parseCustomFieldsJson(raw: string | undefined): Record<string, unknown> | undefined {
+	if (raw === undefined) return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw new AppError('validation', 'カスタム属性の値が正しくありません');
+	}
+	if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+		throw new AppError('validation', 'カスタム属性の値が正しくありません');
+	}
+	return parsed as Record<string, unknown>;
+}
+
 export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 	const ctx = remoteContext();
 	return runQuery(async () => {
@@ -45,6 +62,7 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 				issueTypes,
 				categories,
 				milestones,
+				customFields,
 				watching
 			},
 			projectKeys
@@ -53,13 +71,19 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 		// 削除した課題は閲覧だけできる
 		const writable = !project.archivedAt && !issue.deletedAt;
 		return {
-			issue: { ...issue, descriptionHtml: renderMarkdown(issue.description, { projectKeys }) },
+			issue: {
+				...issue,
+				// 消した属性・選択肢の値は送らない
+				customValues: existingCustomValues(customFields, issue.customValues),
+				descriptionHtml: renderMarkdown(issue.description, { projectKeys })
+			},
 			// コメントの Markdown はブラウザで HTML にする（getComments）。課題キーをリンクにするのに使う
 			projectKeys: [...projectKeys],
 			assignees,
 			statuses,
 			issueTypes,
 			categories,
+			customFields,
 			// 完了済みは選択肢から外す。ただし現在設定されているものは残す
 			milestones: milestones.filter((m) => !m.completedAt || m.id === issue.milestoneId),
 			children,
@@ -140,10 +164,13 @@ export const saveIssue = form(
 		dueDate: opt,
 		// 文字列のまま送る（数のフィールドにすると空欄が undefined になり、消して保存できない）
 		estimatedHours: opt,
-		actualHours: opt
+		actualHours: opt,
+		// 変えた属性だけの JSON（{ 属性ID: 値 | null }）。IssueView の dropUnchanged が作る
+		customFields: opt
 	}),
-	({ key, number, ...input }) =>
+	({ key, number, customFields, ...rest }) =>
 		runForm(async () => {
+			const input = { ...rest, customFields: parseCustomFieldsJson(customFields) };
 			const changed = await updateIssue(remoteContext(), key, number, input);
 			// 変わったものだけ同じ応答で返す（取り直す分だけ CPU 時間がかかる）。詳細は何も変わらなくても返す。
 			// 1 つも取り直さないと、ブラウザは画面のすべての query を取り直す

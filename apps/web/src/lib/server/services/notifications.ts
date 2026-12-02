@@ -1,4 +1,15 @@
-import { and, count, desc, eq, isNull, or, sql, type Placeholder, type SQL } from 'drizzle-orm';
+import {
+	and,
+	count,
+	desc,
+	eq,
+	exists,
+	isNull,
+	or,
+	sql,
+	type Placeholder,
+	type SQL
+} from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
 import { inList } from '../db/limits';
 import { alias } from 'drizzle-orm/sqlite-core';
@@ -43,6 +54,9 @@ function mine(ctx: AppContext): SQL {
 	return mineOf(ctx.db, ctx.actor.role === 'admin', ctx.actor.id);
 }
 
+/** 通知の課題（一覧で結合する issue と分ける） */
+const notifiedIssue = alias(issue, 'notified_issue');
+
 /** mine の条件。actorId は値か、cachedRead のプレースホルダー */
 function mineOf(db: DB, admin: boolean, actorId: string | Placeholder): SQL {
 	const own = eq(notification.userId, actorId);
@@ -51,16 +65,19 @@ function mineOf(db: DB, admin: boolean, actorId: string | Placeholder): SQL {
 		.select({ id: projectMember.projectId })
 		.from(projectMember)
 		.where(eq(projectMember.userId, actorId));
-	return and(
-		own,
-		or(
-			inList(
-				notification.issueId,
-				db.select({ id: issue.id }).from(issue).where(inList(issue.projectId, joined))
-			),
-			inList(notification.projectId, joined)
-		)
-	)!;
+	// 課題ごとの通知は、通知 1 件ごとに課題とその参加を主キーで引く。参加しているプロジェクトの課題を IN の一覧にすると、
+	// 通知が 1 件でもあればそのプロジェクトの課題をすべて読む（D1 の読み取りが課題の数だけ増える）
+	const viaIssue = exists(
+		db
+			.select({ one: sql`1` })
+			.from(notifiedIssue)
+			.innerJoin(
+				projectMember,
+				and(eq(projectMember.projectId, notifiedIssue.projectId), eq(projectMember.userId, actorId))
+			)
+			.where(eq(notifiedIssue.id, notification.issueId))
+	);
+	return and(own, or(viaIssue, inList(notification.projectId, joined)))!;
 }
 
 function summaryOf(r: {
@@ -162,18 +179,30 @@ export async function listNotifications(ctx: AppContext, limit = 50): Promise<No
 	}));
 }
 
+/**
+ * 未読の数の上限。サイドバーは 99 を超えると「99+」と出すので、それより先は数えない
+ * （どの画面でも引くので、未読がたまった人の分だけ D1 の読み取りが増え続けないようにする）
+ */
+export const UNREAD_COUNT_LIMIT = 100;
+
+/** 未読の数を数える文（上限まで）。actorId は値か、cachedRead のプレースホルダー */
+export function unreadCountQuery(db: DB, admin: boolean, actorId: string | Placeholder) {
+	const unread = db
+		.select({ one: sql`1` })
+		.from(notification)
+		.where(and(mineOf(db, admin, actorId), isNull(notification.readAt)))
+		.limit(UNREAD_COUNT_LIMIT)
+		.as('unread');
+	return db.select({ n: count() }).from(unread);
+}
+
 // 未読の数はどの画面でもサイドバーが引くので、組み立てを使い回す（db/cached-read.ts）。mine の形は管理者とそれ以外の 2 つ
 const unreadOf = (admin: boolean) =>
-	cachedRead(['actorId'], (db, p) =>
-		db
-			.select({ n: count() })
-			.from(notification)
-			.where(and(mineOf(db, admin, p.actorId), isNull(notification.readAt)))
-	);
+	cachedRead(['actorId'], (db, p) => unreadCountQuery(db, admin, p.actorId));
 const unreadAsAdmin = unreadOf(true);
 const unreadAsOther = unreadOf(false);
 
-/** 未読の数。全画面のレイアウトで引くので、同時の読み取りとまとめて送る（ctx.readBatch） */
+/** 未読の数（UNREAD_COUNT_LIMIT まで）。全画面のレイアウトで引くので、同時の読み取りとまとめて送る（ctx.readBatch） */
 export async function countUnread(ctx: AppContext): Promise<number> {
 	const unread = ctx.actor.role === 'admin' ? unreadAsAdmin : unreadAsOther;
 	const [[row]] = await ctx.readBatch([unread(ctx.db, { actorId: ctx.actor.id })]);

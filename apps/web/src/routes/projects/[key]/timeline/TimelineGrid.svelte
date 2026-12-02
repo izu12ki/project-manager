@@ -30,15 +30,7 @@
 		/** シートで開いている課題の番号（行を強調する） */
 		selected?: number | null;
 	}
-	let {
-		projectKey,
-		groups,
-		range,
-		today,
-		onsave,
-		onopen,
-		selected = null
-	}: Props = $props();
+	let { projectKey, groups, range, today, onsave, onopen, selected = null }: Props = $props();
 
 	// 最初の描画（サーバーでの描画と、ブラウザでのその引き継ぎ）では先頭の FIRST_ROWS 行だけを出し、描画の後に残りを出す。
 	// 課題の多いプロジェクトでは行が 300 件まであり、サーバーで HTML を組み立てる CPU 時間が Workers の無料プランの
@@ -758,4 +750,5 @@
 			white-space: nowrap;
 			pointer-events: none;
 		}
-	}</style>
+	}
+</style>

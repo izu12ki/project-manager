@@ -6,7 +6,6 @@
 		applyDrag,
 		barSpan,
 		dayCells,
-		defaultFrom,
 		CLICK_SLOP,
 		diffDays,
 		dragDelta,
@@ -25,7 +24,6 @@
 		groups: IssueGroup<T>[];
 		range: ViewRange;
 		today: string;
-		onjump: (from: string) => void;
 		onsave?: (item: T, next: Dated) => void;
 		/** 課題名・バーのクリックで詳細をシート表示する。未指定なら詳細ページへ遷移する */
 		onopen?: (item: T) => void;
@@ -37,7 +35,6 @@
 		groups,
 		range,
 		today,
-		onjump,
 		onsave,
 		onopen,
 		selected = null
@@ -333,20 +330,6 @@
 										<span class="mono key">{projectKey}-{item.number}</span>
 										<span class="truncate">{item.title}</span>
 									</a>
-									{#if span?.kind === 'before' || span?.kind === 'after'}
-										<button
-											type="button"
-											class="icon-btn jump"
-											aria-label={`${projectKey}-${item.number} の期間を表示`}
-											onclick={() => onjump(defaultFrom(item.startDate ?? item.dueDate!))}
-										>
-											<svg width="14" height="14" aria-hidden="true">
-												<use
-													href={span.kind === 'before' ? '#ti-chevron-left' : '#ti-chevron-right'}
-												/>
-											</svg>
-										</button>
-									{/if}
 								</div>
 								<div class="track">
 									{#if span?.kind === 'in'}
@@ -424,35 +407,6 @@
 		</div>
 	</div>
 </div>
-
-<!--
-	行ごとのアイコンは、@lucide/svelte と同じ図形を 1 回だけ symbol に置き、<use> で参照する。lucide のコンポーネントや
-	SVG を行ごとに書くと、行が数百あるときにサーバーでの描画と HTML が大きくなるため
--->
-<svg class="sprite" aria-hidden="true">
-	<symbol
-		id="ti-chevron-left"
-		viewBox="0 0 24 24"
-		fill="none"
-		stroke="currentColor"
-		stroke-width="2"
-		stroke-linecap="round"
-		stroke-linejoin="round"
-	>
-		<path d="m15 18-6-6 6-6" />
-	</symbol>
-	<symbol
-		id="ti-chevron-right"
-		viewBox="0 0 24 24"
-		fill="none"
-		stroke="currentColor"
-		stroke-width="2"
-		stroke-linecap="round"
-		stroke-linejoin="round"
-	>
-		<path d="m9 18 6-6-6-6" />
-	</symbol>
-</svg>
 
 <style>
 	/* 親の grid の中でカレンダーの幅に引き伸ばされず、ページ幅に収まるようにする */
@@ -687,11 +641,6 @@
 			white-space: nowrap;
 		}
 
-		.jump {
-			margin-left: auto;
-			flex-shrink: 0;
-		}
-
 		.release {
 			position: absolute;
 			top: 0;
@@ -809,8 +758,4 @@
 			white-space: nowrap;
 			pointer-events: none;
 		}
-	}
-	.sprite {
-		display: none;
-	}
-</style>
+	}</style>

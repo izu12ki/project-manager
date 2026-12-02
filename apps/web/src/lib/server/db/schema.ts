@@ -351,7 +351,7 @@ export const issue = sqliteTable(
 	(t) => [
 		uniqueIndex('issue_project_number_uq').on(t.projectId, t.number),
 		index('issue_board_idx').on(t.projectId, t.status, t.position),
-		// タイムライン: 未完了の課題と、表示の開始日以降に終わる完了した課題だけを読む（services/issues.ts の timelineQueries）
+		// タイムライン: 表示の開始日以降に終わる課題だけを、ステータスごとに読む（services/issues.ts の timelineQueries）
 		index('issue_timeline_idx').on(
 			t.projectId,
 			t.status,

@@ -330,7 +330,6 @@
 			{groups}
 			{range}
 			{today}
-			onjump={(from) => setQuery({ from })}
 			onsave={save}
 			onopen={(item) => (opened = item.number)}
 			selected={opened}

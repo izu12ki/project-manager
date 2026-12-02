@@ -15,7 +15,7 @@
 
 **利用には Cloudflare アカウントが必要です。Workers の無料プランで動きます。** 手順は[ドキュメント](https://project-manager-docs.hirano-i.workers.dev)（ソースは `apps/docs`）を参照してください。
 
-![カンバンの画面。未着手・進行中・レビュー・完了の列に課題のカードが並ぶ](.github/assets/board.png)
+![課題一覧からカンバン、タイムラインへ切り替え、タイムラインを週の表示にする様子](apps/docs/public/screens/overview.gif)
 
 ## デモ
 
@@ -32,27 +32,31 @@
 
 **課題の起票**（顧客のゲストも起票できます）
 
-![新規課題ボタンから種別とタイトルを入力して起票する様子](.github/assets/create-issue.gif)
+![新規課題から種別をバグにし、タイトルと本文、優先度、担当者を入れて起票する様子](apps/docs/public/screens/create-issue.gif)
+
+**Markdown エディタ**（見たまま編集。`##` や `**` を打つとその場で見出しや太字になり、Markdown のソースでも編集できます）
+
+![コメント欄に見出し・太字・箇条書き・コード・メンションを書き、Markdown のソース表示を切り替えてから投稿する様子](apps/docs/public/screens/editor.gif)
 
 **カンバンでのステータス変更**
 
-![カンバンでカードを「進行中」から「レビュー」の列へドラッグする様子](.github/assets/board-drag.gif)
+![カンバンでカードを「進行中」から「レビュー」の列へドラッグする様子](apps/docs/public/screens/board-drag.gif)
 
 **タイムラインでの日程変更**
 
-![タイムラインでバーの右端をドラッグして期限を 2 日延ばす様子](.github/assets/timeline-drag.gif)
+![タイムラインでバーの右端をドラッグして期限を 2 日延ばす様子](apps/docs/public/screens/timeline-drag.gif)
 
 **コメント・メンション・リアクション**
 
-![コメントにリアクションを付け、メンション付きのコメントを投稿する様子](.github/assets/comment-reaction.gif)
+![コメントに絵文字でリアクションし、メンション付きのコメントを投稿する様子](apps/docs/public/screens/comment-reaction.gif)
 
 **ファイルの添付**
 
-![コメント欄で画像を添付して投稿する様子](.github/assets/attach-image.gif)
+![コメント欄で画像を添付し、本文に画像が入ったコメントを投稿する様子](apps/docs/public/screens/attach-image.gif)
 
 **子課題の追加**
 
-![課題の詳細の「子課題を追加」から子課題を起票する様子](.github/assets/add-subtask.gif)
+![課題の詳細の「子課題を追加」から子課題を起票し、親課題の子課題の一覧に加わる様子](apps/docs/public/screens/add-subtask.gif)
 
 </details>
 

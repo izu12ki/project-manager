@@ -29,6 +29,7 @@
 		Paperclip,
 		Pencil,
 		Plus,
+		Shapes,
 		Tag,
 		Timer,
 		Trash2,
@@ -45,6 +46,7 @@
 	import MarkdownEditor from '#lib/components/MarkdownEditor.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
 	import FormAlert from '#lib/components/FormAlert.svelte';
+	import IssueTypeTag from '#lib/components/IssueTypeTag.svelte';
 	import PriorityPill from '#lib/components/PriorityPill.svelte';
 	import ReactionPicker from '#lib/components/ReactionPicker.svelte';
 	import StatusPill from '#lib/components/StatusPill.svelte';
@@ -250,6 +252,8 @@
 		actualHours: issue.actualHours === null ? '' : String(issue.actualHours)
 	});
 	const perms = $derived(detail.perms);
+	/** 保存済みの種別（見出しのタグに出す） */
+	const savedType = $derived(detail.issueTypes.find((t) => t.id === issue.typeId));
 	// 種別の select で選んだ（まだ保存していない）種別。選んだ種別に出す属性を決める。保存したら課題の値に戻す
 	let pickedType = $state<{ issue: string; id: string }>();
 	const selectedTypeId = $derived(
@@ -431,6 +435,24 @@
 		<input {...save.fields.customFields.as('hidden', '')} />
 		<h2 class="card-title">属性</h2>
 		<div class="prop-list">
+			{#if detail.issueTypes.length > 0 || issue.typeId}
+				<!-- 他の属性と同じく「保存」で保存する。選んだ時点で、下のカスタム属性の欄が選んだ種別のものに替わる -->
+				<div class="prop-row">
+					<label for={`issue-type-${variant}`}><Shapes style="--c: var(--c-teal)" />種別</label>
+					<select
+						class="select"
+						id={`issue-type-${variant}`}
+						{...save.fields.typeId.as('select', shown.typeId)}
+						disabled={!perms.edit}
+						onchange={(e) => (pickedType = { issue: issueKey, id: e.currentTarget.value })}
+					>
+						{#if !issue.typeId}<option value="">未設定</option>{/if}
+						{#each detail.issueTypes as t (t.id)}
+							<option value={t.id}>{t.name}</option>
+						{/each}
+					</select>
+				</div>
+			{/if}
 			<div class="prop-row">
 				<label for="issue-status"><CircleDot style="--c: var(--c-blue)" />ステータス</label>
 				<select
@@ -656,32 +678,9 @@
 					<span class="truncate">{issue.parent.title}</span>
 				</a>
 			{/if}
-			{#if detail.issueTypes.length > 0 || issue.typeId}
-				<div class="flex items-center gap-2">
-					<label for={`issue-type-${variant}`} class="text-[0.8125rem] text-muted-foreground">
-						種別
-					</label>
-					<!-- 属性フォームに form 属性で紐づける。タイトル・本文の編集中でなければ選んだ時点で保存する -->
-					<select
-						class="select type-select"
-						id={`issue-type-${variant}`}
-						{...save.fields.typeId.as('select', shown.typeId)}
-						form={attrFormId}
-						disabled={!perms.edit}
-						onchange={(e) => {
-							pickedType = { issue: issueKey, id: e.currentTarget.value };
-							if (!editing) e.currentTarget.form?.requestSubmit();
-						}}
-					>
-						{#if !issue.typeId}<option value="">未設定</option>{/if}
-						{#each detail.issueTypes as t (t.id)}
-							<option value={t.id}>{t.name}</option>
-						{/each}
-					</select>
-				</div>
-			{/if}
 			<div class="flex flex-wrap items-center gap-2">
 				<span class="mono text-[0.8125rem] text-muted-foreground">{projectKey}-{issue.number}</span>
+				{#if savedType}<IssueTypeTag name={savedType.name} color={savedType.color} />{/if}
 				<StatusPill status={issue.status} statuses={detail.statuses} />
 				<PriorityPill priority={issue.priority} />
 			</div>
@@ -1089,10 +1088,6 @@
 </section>
 
 <style>
-	.type-select {
-		width: auto;
-		min-width: 140px;
-	}
 	.detail {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);

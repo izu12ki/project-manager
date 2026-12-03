@@ -11,6 +11,7 @@ import {
 	groupItems,
 	isOffDay,
 	mondayOf,
+	monthLabel,
 	parseView,
 	shortDate,
 	viewRange,
@@ -222,10 +223,26 @@ describe('applyDrag', () => {
 			startDate: '2026-10-06',
 			dueDate: '2026-10-09'
 		});
-		expect(applyDrag({ startDate: '2026-10-06', dueDate: null }, 'end', -3)).toEqual({
-			startDate: '2026-10-06',
+	});
+
+	it('片方だけの課題は、入っている側の端を動かしても反対側の端を残して伸ばす', () => {
+		expect(applyDrag({ startDate: null, dueDate: '2026-10-08' }, 'end', 2)).toEqual({
+			startDate: '2026-10-08',
+			dueDate: '2026-10-10'
+		});
+		expect(applyDrag({ startDate: '2026-10-06', dueDate: null }, 'start', -2)).toEqual({
+			startDate: '2026-10-04',
 			dueDate: '2026-10-06'
 		});
+	});
+
+	it('1 日分のバーを縮める向きに動かしても、日付を変えない', () => {
+		const dueOnly = { startDate: null, dueDate: '2026-10-08' };
+		const startOnly = { startDate: '2026-10-06', dueDate: null };
+		expect(applyDrag(dueOnly, 'end', -3)).toEqual(dueOnly);
+		expect(applyDrag(dueOnly, 'start', 3)).toEqual(dueOnly);
+		expect(applyDrag(startOnly, 'end', -3)).toEqual(startOnly);
+		expect(applyDrag(startOnly, 'start', 3)).toEqual(startOnly);
 	});
 });
 
@@ -330,5 +347,17 @@ describe('firstRows', () => {
 	it('n 件以下なら元のグループをそのまま返す', () => {
 		expect(firstRows(groups, 6)).toBe(groups);
 		expect(firstRows(groups, 100)).toBe(groups);
+	});
+});
+
+describe('monthLabel', () => {
+	it('週の表示は年月、幅が足りなければ月だけ、それも足りなければ出さない', () => {
+		expect(monthLabel('2026-11-01', 30 * 8, false)).toBe('2026年11月');
+		expect(monthLabel('2026-11-23', 8 * 8, false)).toBe('11月');
+		expect(monthLabel('2026-11-29', 2 * 8, false)).toBe('');
+	});
+	it('日の表示は月だけ。月の最後の 1 日だけが見えているときは出さない', () => {
+		expect(monthLabel('2027-01-01', 3 * 32, true)).toBe('1月');
+		expect(monthLabel('2026-12-31', 1 * 32, true)).toBe('');
 	});
 });

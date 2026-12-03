@@ -152,7 +152,15 @@
 	}
 </script>
 
-<form method="GET" class="grid gap-3" bind:this={form} onchange={() => form.requestSubmit()}>
+<!-- 絞り込み直しても、スクロール位置と操作中の欄のフォーカスはそのまま（SvelteKit は既定では遷移のたびにフォーカスを外す。
+     読み込み中に日付欄で打ち始めると、外れたときの blur で打ちかけの日付のまま絞り込んでしまう） -->
+<form
+	method="GET"
+	class="grid gap-3"
+	data-sveltekit-reset="false"
+	bind:this={form}
+	onchange={() => form.requestSubmit()}
+>
 	<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 		<div class="status-chips" role="group" aria-labelledby="filter-status">
 			<span class="label text-[0.8125rem]" id="filter-status">ステータス</span>

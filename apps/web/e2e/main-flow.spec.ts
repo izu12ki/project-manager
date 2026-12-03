@@ -1200,11 +1200,16 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await typeDigits('期限日の開始', ['0002-01-01', '0020-01-01', '0202-01-01', '2026-01-01']);
 	await page.waitForTimeout(800);
 	expect(new URL(page.url()).searchParams.has('dueFrom')).toBe(false);
-	// 欄を離れると絞り込む
+	// 欄を離れると絞り込む。読み込みが終わるまでに隣の欄へ移って打ち始めても、読み込みが終わったときに
+	// その欄からフォーカスが外れない（外れると、打ちかけの値で絞り込んでしまう）
+	const restoreList = await slowDown(page, /\/projects\/ACME\/__data\.json/, 500);
 	await details.getByLabel('期限日の開始').blur();
+	await typeDigits('期限日の終了', ['0002-12-31', '0020-12-31']);
 	await expect(page).toHaveURL(/[?&]dueFrom=2026-01-01(&|$)/);
+	await restoreList();
+	await expect(details.getByLabel('期限日の終了')).toBeFocused();
 	// Enter でも絞り込む
-	await typeDigits('期限日の終了', ['0002-12-31', '0020-12-31', '0202-12-31', '2026-12-31']);
+	await typeDigits('期限日の終了', ['0202-12-31', '2026-12-31']);
 	await page.waitForTimeout(800);
 	expect(new URL(page.url()).searchParams.get('dueTo')).toBe('');
 	await page.keyboard.press('Enter');

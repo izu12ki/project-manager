@@ -140,8 +140,7 @@
 			href={sortHref(key)}
 			class="sort"
 			class:active
-			data-sveltekit-noscroll
-			data-sveltekit-keepfocus
+			data-sveltekit-reset="false"
 			title={`${label}で並べ替え`}
 		>
 			{label}

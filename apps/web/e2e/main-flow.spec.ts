@@ -1244,6 +1244,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL(/\?sort=start&order=asc$/);
 	await expect(sortHeader('開始日')).toHaveAttribute('aria-sort', 'ascending');
 	await expect(sortHeader('キー')).toHaveAttribute('aria-sort', 'none');
+	// 並べ替えても、押した見出しからフォーカスが外れない（キーボードで続けて押せる）
+	await expect(sortLink('開始日')).toBeFocused();
 	const startCells = await page
 		.getByRole('table', { name: '課題一覧' })
 		.getByRole('row')

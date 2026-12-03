@@ -54,7 +54,15 @@
 				回で多くを読み書きする操作を使える人を絞れます。閲覧者はどの設定でも使えません。
 			</p>
 		</div>
-		<form method="POST" use:enhance class="grid gap-5">
+		<!-- 保存の後にフォームを初期の選択肢に戻さない（select の value は属性ではないので、戻すと最初の選択肢になり、
+		     次の保存でその値を書いてしまう） -->
+		<form
+			method="POST"
+			use:enhance={() =>
+				async ({ update }) =>
+					update({ reset: false })}
+			class="grid gap-5"
+		>
 			{#each OPS as { op, label, desc, choices } (op)}
 				<div class="field">
 					<label class="label" for="heavy-{op}">{label}</label>

@@ -31,6 +31,11 @@
 			"automerge": false
 		},
 		{
+			"description": "まとめて上げないと壊れるもの。lexical と @lexical/* は同じ版でないと動かない。0.x なので自動マージはしない（上のルールで対象外）",
+			"groupName": "lexical",
+			"matchPackageNames": ["lexical", "@lexical/**"]
+		},
+		{
 			"description": "まとめて上げないと壊れるもの。RC 版なので自動マージしない",
 			"groupName": "drizzle",
 			"matchPackageNames": ["drizzle-orm", "drizzle-kit"],

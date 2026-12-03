@@ -29,13 +29,12 @@ Workers の無料プランでも、利用者が数人で、全員のメールア
 
 1. 送信元に使うドメインを Cloudflare に追加していなければ、追加して DNS を Cloudflare に移す
 2. ダッシュボードの「Compute → Email Service → Email Sending」で「Onboard Domain」を選び、ドメインを選ぶ（`pnpm exec wrangler email sending enable example.com` でもよい）。SPF・DKIM・DMARC のレコードは自動で追加される
-3. シークレットを登録して再デプロイする
+3. シークレットを登録する（登録した時点で反映されるので、デプロイし直す必要はありません）
 
    ```bash
    cd apps/web
    pnpm exec wrangler secret put MAIL_FROM       # 例: Project Manager <noreply@example.com>（手順 2 のドメインのアドレス）
    pnpm exec wrangler secret put MAIL_PROVIDER   # cloudflare（必ず最後に登録する）
-   pnpm deploy
    ```
 
 </Steps>
@@ -69,14 +68,13 @@ Workers の無料プランでは、Cloudflare アカウントの「Destination a
 
 1. サービスに登録し、送信元に使うドメインを認証する（DNS に SPF / DKIM レコードを追加）。SMTP2GO では、DNS を変えられない場合に送信元のアドレスだけを確認する方法（Single sender emails）も使えるが、SPF・DKIM が揃わないため迷惑メールに入りやすい
 2. API キーを発行する
-3. シークレットを登録して再デプロイする
+3. シークレットを登録する（登録した時点で反映されるので、デプロイし直す必要はありません）
 
    ```bash
    cd apps/web
    pnpm exec wrangler secret put MAIL_API_KEY
    pnpm exec wrangler secret put MAIL_FROM       # 例: Project Manager <noreply@example.com>
    pnpm exec wrangler secret put MAIL_PROVIDER   # smtp2go または resend（必ず最後に登録する）
-   pnpm deploy
    ```
 
 </Steps>

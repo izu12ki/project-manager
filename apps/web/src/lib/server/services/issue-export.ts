@@ -16,13 +16,14 @@ import {
 import { parseListFilters } from '#lib/issue-filters.ts';
 import { parseIssueSort } from '#lib/issue-sort.ts';
 import { todayJst } from '#lib/labels.ts';
-import { authorize, authorizeHeavy, DEFAULT_HEAVY_OPS_POLICY } from '../authz';
+import { authorize, authorizeHeavy } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
 import { attachment, comment, issue, issueStatus, user } from '../db/schema';
 import { AppError } from '../errors';
 import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
+import { heavyOpsPolicyRead, toHeavyOpsPolicy } from './instance-settings';
 import { listFilterConds, selectIssueList, sortOrder, toIssueListItems } from './issues';
 import { checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 
@@ -45,12 +46,12 @@ export async function listExportIssueIds(
 		pageSize = EXPORT_ID_PAGE
 	}: { offset?: number; max?: number; pageSize?: number } = {}
 ): Promise<{ ids: string[]; more: boolean }> {
-	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	const { db } = ctx;
 	const { where, order } = matchingList(ctx, key, search);
 	const limit = Math.max(0, Math.min(pageSize, max - offset));
 	// 続きがあるかを見るために 1 件多く読む
-	const [access, rows] = await ctx.readBatch([
+	const [policy, access, rows] = await ctx.readBatch([
+		heavyOpsPolicyRead(db),
 		projectAccessRead(ctx, key),
 		db
 			.select({ id: issue.id })
@@ -60,6 +61,7 @@ export async function listExportIssueIds(
 			.limit(limit + 1)
 			.offset(offset)
 	]);
+	authorizeHeavy(ctx.actor, 'export', toHeavyOpsPolicy(policy));
 	checkProjectAccess(ctx, access);
 	const more = rows.length > limit;
 	if (more && offset + limit >= max) throw new AppError('validation', overLimitMessage(max));
@@ -86,7 +88,8 @@ export async function listBulkEditNumbers(
 ): Promise<{ numbers: number[] }> {
 	authorize(ctx.actor, 'issue:edit');
 	const { where, order } = matchingList(ctx, key, search);
-	const [access, rows] = await ctx.readBatch([
+	const [policy, access, rows] = await ctx.readBatch([
+		heavyOpsPolicyRead(ctx.db),
 		projectAccessRead(ctx, key),
 		ctx.db
 			.select({ number: issue.number })
@@ -95,6 +98,7 @@ export async function listBulkEditNumbers(
 			.orderBy(...order)
 			.limit(BULK_EDIT_MAX + 1)
 	]);
+	authorizeHeavy(ctx.actor, 'bulkEdit', toHeavyOpsPolicy(policy));
 	checkProjectAccess(ctx, access);
 	if (rows.length > BULK_EDIT_MAX) throw new AppError('validation', BULK_EDIT_OVER_LIMIT);
 	return { numbers: rows.map((r) => r.number) };
@@ -153,13 +157,14 @@ export async function getExportIssues(
 	key: string,
 	ids: string[]
 ): Promise<ExportIssue[]> {
-	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	checkIds(ids);
 	const { db } = ctx;
-	const [access, rows] = await ctx.readBatch([
+	const [policy, access, rows] = await ctx.readBatch([
+		heavyOpsPolicyRead(db),
 		projectAccessRead(ctx, key),
 		exportIssuesQuery(db, key, ids)
 	]);
+	authorizeHeavy(ctx.actor, 'export', toHeavyOpsPolicy(policy));
 	checkProjectAccess(ctx, access);
 	return toIssueListItems(rows).map((r) => ({
 		id: r.id,
@@ -196,12 +201,13 @@ export async function getExportCustomFields(
 	ctx: AppContext,
 	key: string
 ): Promise<CustomFieldDef[]> {
-	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	const { db } = ctx;
-	const [access, rows] = await ctx.readBatch([
+	const [policy, access, rows] = await ctx.readBatch([
+		heavyOpsPolicyRead(db),
 		projectAccessRead(ctx, key),
 		customFieldsQuery(db, ofProject(db, key))
 	]);
+	authorizeHeavy(ctx.actor, 'export', toHeavyOpsPolicy(policy));
 	checkProjectAccess(ctx, access);
 	return rows.map(toCustomFieldDef);
 }
@@ -213,13 +219,14 @@ export async function getExportComments(
 	ids: string[],
 	offset: number
 ): Promise<ExportComment[]> {
-	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	checkIds(ids);
 	const { db } = ctx;
-	const [access, rows] = await ctx.readBatch([
+	const [policy, access, rows] = await ctx.readBatch([
+		heavyOpsPolicyRead(db),
 		projectAccessRead(ctx, key),
 		exportCommentsQuery(db, key, ids, offset)
 	]);
+	authorizeHeavy(ctx.actor, 'export', toHeavyOpsPolicy(policy));
 	checkProjectAccess(ctx, access);
 	return rows;
 }

@@ -36,6 +36,7 @@ import {
 	listExportIssueIds
 } from './issue-export';
 import { getIssueListRows } from './issue-list';
+import { updateHeavyOpsPolicy } from './instance-settings';
 import { createCustomField, listCustomFields } from './custom-fields';
 import { createIssue, deleteIssue } from './issues';
 
@@ -308,6 +309,20 @@ describe('issue-export', () => {
 				forbidden
 			);
 		}
+	});
+
+	it('管理者が CSV 出力を管理者のみにすると、メンバーは出力できない（管理者はできる）', async () => {
+		await updateHeavyOpsPolicy(as(admin), { api: 'guest', export: 'admin', bulkEdit: 'guest' });
+		const forbidden = expect.objectContaining({ code: 'forbidden' });
+		const ids = [idOf['ACME-1']];
+		await expect(listExportIssueIds(as(member), 'ACME', '')).rejects.toEqual(forbidden);
+		await expect(getExportIssues(as(member), 'ACME', ids)).rejects.toEqual(forbidden);
+		await expect(getExportComments(as(member), 'ACME', ids, 0)).rejects.toEqual(forbidden);
+		await expect(getExportCustomFields(as(member), 'ACME')).rejects.toEqual(forbidden);
+		expect((await listExportIssueIds(as(admin), 'ACME', 'status=all')).ids.length).toBeGreaterThan(
+			0
+		);
+		expect(await getExportIssues(as(admin), 'ACME', ids)).toHaveLength(1);
 	});
 
 	it('参加していないプロジェクトは見つからない', async () => {

@@ -24,6 +24,7 @@ import {
 } from '../test-utils';
 import { bulkCreateIssues, bulkEditIssues } from './issue-bulk';
 import { listBulkEditNumbers } from './issue-export';
+import { updateHeavyOpsPolicy } from './instance-settings';
 import {
 	createCategory,
 	createMilestone,
@@ -174,6 +175,20 @@ describe('bulkEditIssues', () => {
 		await expect(edit(admin, [2], { status: 'done' })).rejects.toBeInstanceOf(AppError);
 		expect((await issueOf(2)).status).toBe('todo');
 		expect(await commentsOf(2)).toHaveLength(0);
+	});
+
+	it('管理者がまとめて操作をメンバー以上にすると、ゲストはできず課題も変わらない', async () => {
+		await updateHeavyOpsPolicy(as(admin), { api: 'guest', export: 'member', bulkEdit: 'member' });
+		await expect(edit(guest, [1], { status: 'done' })).rejects.toMatchObject({
+			code: 'forbidden'
+		});
+		await expect(edit(guest, [1], {}, 'コメント')).rejects.toMatchObject({ code: 'forbidden' });
+		await expect(listBulkEditNumbers(as(guest), 'ACME', '')).rejects.toMatchObject({
+			code: 'forbidden'
+		});
+		expect((await issueOf(1)).status).toBe('todo');
+		expect(await commentsOf(1)).toHaveLength(0);
+		expect(await edit(member, [1], { status: 'done' })).toEqual({ done: [1], skipped: [] });
 	});
 
 	it('コメントだけでも付き、更新日時が進み、通知と Webhook が出る', async () => {

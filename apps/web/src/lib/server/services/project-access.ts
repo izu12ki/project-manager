@@ -4,12 +4,14 @@
 // アクセス権（参加者か管理者か）も同じ batch の 1 文で引いて確かめる
 import { and, eq, sql, type Placeholder, type SQL } from 'drizzle-orm';
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import type { HeavyOpsPolicy } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { cachedRead } from '../db/cached-read';
 import { project, projectMember } from '../db/schema';
 import { AppError } from '../errors';
 import type { StatusDef } from '#lib/labels.ts';
+import { heavyOpsPolicyRead, toHeavyOpsPolicy } from './instance-settings';
 import { issueTypesQuery, statusesQuery, type IssueTypeRow } from './issue-fields';
 import type { ProjectRow } from './projects';
 
@@ -100,11 +102,22 @@ export function checkProjectAccess(
 export async function getProjectLayoutRows(
 	ctx: AppContext,
 	key: string
-): Promise<{ project: ProjectRow; statuses: StatusDef[]; issueTypes: IssueTypeRow[] }> {
-	const [access, statuses, issueTypes] = await ctx.readBatch([
+): Promise<{
+	project: ProjectRow;
+	statuses: StatusDef[];
+	issueTypes: IssueTypeRow[];
+	policy: HeavyOpsPolicy;
+}> {
+	const [access, statuses, issueTypes, policy] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		statusesByKey(ctx.db, key),
-		issueTypesByKey(ctx.db, key)
+		issueTypesByKey(ctx.db, key),
+		heavyOpsPolicyRead(ctx.db)
 	]);
-	return { project: checkProjectAccess(ctx, access), statuses, issueTypes };
+	return {
+		project: checkProjectAccess(ctx, access),
+		statuses,
+		issueTypes,
+		policy: toHeavyOpsPolicy(policy)
+	};
 }

@@ -8,7 +8,7 @@ import { inList, insertChunks } from '../db/limits';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
-import { authorize } from '../authz';
+import { authorize, authorizeHeavy } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { comment, issue, issueChange, project } from '../db/schema';
@@ -17,6 +17,7 @@ import { AppError } from '../errors';
 import { notifyBulk, type IssueEvent } from '../notifications';
 import { dispatchWebhooks } from '../webhooks/dispatch';
 import { parse } from '../validation';
+import { getHeavyOpsPolicy } from './instance-settings';
 import { linkAttachmentsQuery } from './attachment-links';
 import {
 	assertOneLevel,
@@ -344,18 +345,16 @@ export async function bulkEditIssues(
 	if (body) {
 		for (const n of numbers) commentIdOf.set(n, await derivedId('bulk-comment', opId, key, `${n}`));
 	}
-	const {
-		project: p,
-		fields,
-		rows,
-		tail,
-		existingCommentIds,
-		commenters,
-		hooks
-	} = await loadBulkEditRows(ctx, key, numbers, {
-		status: typeof rawStatus === 'string' && rawStatus !== '' ? rawStatus : undefined,
-		commentIds: [...commentIdOf.values()]
-	});
+	// 設定は課題の読み取りと同じ往復で読む（どちらも同じ tick に ctx.readBatch へ出す）
+	const [{ project: p, fields, rows, tail, existingCommentIds, commenters, hooks }, policy] =
+		await Promise.all([
+			loadBulkEditRows(ctx, key, numbers, {
+				status: typeof rawStatus === 'string' && rawStatus !== '' ? rawStatus : undefined,
+				commentIds: [...commentIdOf.values()]
+			}),
+			getHeavyOpsPolicy(ctx)
+		]);
+	authorizeHeavy(ctx.actor, 'bulkEdit', policy);
 	assertWritable(p);
 	const bulk = prepareBulkChanges(ctx.actor, fields, changes);
 	if (body) authorize(ctx.actor, 'comment:create');

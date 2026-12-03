@@ -738,8 +738,8 @@ export const SCHEDULED_LIMIT = 300;
 
 export interface TimelineView {
 	/**
-	 * 表示の開始日（'YYYY-MM-DD'）。完了した課題のうち、この日より前に終わったもの（期限、なければ開始日が前）は返さない。
-	 * 省略すると完了した課題もすべて返す
+	 * 表示の開始日（'YYYY-MM-DD'）。この日より前に終わった課題（期限、なければ開始日が前）は、未完了でも返さない。
+	 * 省略すると日付のある課題をすべて返す
 	 */
 	from?: string;
 	filters?: Pick<IssueFilters, 'status' | 'typeId' | 'assigneeId' | 'categoryId' | 'milestoneId'>;
@@ -747,11 +747,11 @@ export interface TimelineView {
 
 /**
  * タイムライン（remote query の getTimeline）に要るもの。1 回の batch（D1 への 1 往復）で引く。
- * 日付のある課題（完了したものは view.from 以降に終わるものだけ。view.from に近い順に SCHEDULED_LIMIT 件まで）を
+ * 日付のある課題（view.from 以降に終わるものだけ。view.from に近い順に SCHEDULED_LIMIT 件まで）を
  * 絞り込んで返す。scheduledMore は上限を超えて出していない課題があるか。日付のない未完了の課題はタイムラインに出さず、
  * あるかどうか（hasUnscheduled）だけを返す（一覧は課題一覧の「日付なし」の絞り込みで見る）。
  * どちらも数は数えない（数えるには対象の課題をすべて読むことになり、D1 の読み取り行数が増える）。
- * 未完了の課題は表示範囲の外でも返す（範囲外の課題にも行を出すため）。並べ替え・グループ化はクライアント側で行う。
+ * 表示範囲より後に始まる課題も、上限までは返す。並べ替え・グループ化はクライアント側で行う。
  * Backlog から移した数千件のプロジェクトでは、課題をすべて返すと 1 回の表示の CPU 時間が 100ms を超える
  */
 export async function listTimeline(
@@ -832,98 +832,74 @@ export async function listTimeline(
 
 /**
  * タイムラインの文（日付のある課題と、日付のない未完了の課題があるか）。where はステータス以外の絞り込み。
- * from は表示の開始日（cachedRead のプレースホルダーでもよい）。省略すると完了した課題もすべて対象にし、番号順に上限まで。
+ * from は表示の開始日（cachedRead のプレースホルダーでもよい）。省略すると日付のある課題をすべて対象にし、番号順に上限まで。
  *
- * D1 の読み取り行数を抑えるため、プロジェクトの課題を全部は読まない。対象になりうる「未完了の課題」と
- * 「from 以降に終わる完了した課題」を、索引 issue_timeline_idx（プロジェクト・ステータス・終わる日）の範囲で別々に読んで
- * UNION ALL でつなぐ（OR で 1 つの条件に書くと SQLite は索引を使わずプロジェクトの全課題を読む）。
- * ステータスで絞るときは、その範囲だけを読む（条件を重ねるだけだと、読んでから捨てる行も数えられる）。
- * 古い課題の多い（ほとんどが完了した）プロジェクトほど読む行が減る
+ * D1 の読み取り行数を抑えるため、プロジェクトの課題を全部は読まない。from 以降に終わる（期限、なければ開始日が from 以降の）
+ * 課題だけを、プロジェクトのステータスごとに索引 issue_timeline_idx（プロジェクト・ステータス・終わる日）の範囲で読む
+ * （ステータスの条件がないと索引の 3 列目を範囲に使えず、プロジェクトの課題をすべて読む）。
+ * ステータスで絞るときは、そのステータスの範囲だけを読む（条件を重ねるだけだと、読んでから捨てる行も数えられる）。
+ * 前に終わった課題の多いプロジェクトほど読む行が減る
  */
-function timelineQueries(
+export function timelineQueries(
 	db: DB,
 	of: ProjectCond,
 	where: SQL | undefined,
 	from: string | Placeholder | undefined,
 	status?: string
 ) {
-	// 未完了の課題。<> では索引の範囲にならないので、完了の前と後の 2 つに分ける
-	const open = [sql`${issue.status} < ${DONE_STATUS}`, sql`${issue.status} > ${DONE_STATUS}`];
-	// 完了した課題は from 以降に終わる（期限、なければ開始日）ものだけ。式は issue_timeline_idx と同じにする
-	const done = and(
-		eq(issue.status, DONE_STATUS),
-		from === undefined ? undefined : sql`coalesce(${issue.dueDate}, ${issue.startDate}) >= ${from}`
-	);
-	const ranges =
+	// プロジェクトのステータス（cond で絞る）のどれか。索引の範囲をステータスごとに引くための条件。
+	// 課題のステータスは必ずプロジェクトのステータスにある（ステータスを消すときは課題を移す）
+	const projectStatuses = (cond?: SQL) =>
+		sql`${issue.status} in (select ${issueStatus.key} from ${issueStatus}
+			where ${and(of(issueStatus.projectId), cond)})`;
+	const openStatuses = projectStatuses(ne(issueStatus.key, DONE_STATUS));
+	const statusRange =
 		status === undefined
-			? [...open, done]
+			? projectStatuses()
 			: status === 'open'
-				? open
-				: status === DONE_STATUS
-					? [done]
-					: [eq(issue.status, status)];
+				? openStatuses
+				: eq(issue.status, status);
+	// 終わる日（期限、なければ開始日）。式は issue_timeline_idx と同じにする
+	const end = sql`coalesce(${issue.dueDate}, ${issue.startDate})`;
+	const dated = from === undefined ? sql`${end} is not null` : sql`${end} >= ${from}`;
 	// 開始日から期限までの間と from との隔たり（日数）。間に from を含めば 0。from がなければ番号順
 	const distance =
 		from === undefined
 			? sql<number>`${issue.number}`
 			: sql<number>`max(0, julianday(coalesce(${issue.startDate}, ${issue.dueDate})) - julianday(${from}),
 			julianday(${from}) - julianday(coalesce(${issue.dueDate}, ${issue.startDate})))`;
-	// 行に出すものと、グループ分け（担当者・マイルストーン）・編集の可否に使うものだけを読む。
-	// 名前（担当者・マイルストーン）は同じ batch で読む一覧から listTimeline で付ける（行ごとに引くと D1 の読み取りが増える）
-	const scheduledOf = (range: SQL | undefined) =>
-		db
-			.select({
-				id: issue.id,
-				number: issue.number,
-				distance: distance.as('distance'),
-				title: issue.title,
-				status: issue.status,
-				startDate: issue.startDate,
-				dueDate: issue.dueDate,
-				milestoneId: issue.milestoneId,
-				assigneeIds: issue.assigneeIds,
-				reporterId: issue.reporterId
-			})
-			.from(issue)
-			.where(and(where, range, or(isNotNull(issue.startDate), isNotNull(issue.dueDate))))
-			.$dynamic();
-	const candidates = ranges
-		.slice(1)
-		.reduce((u, range) => u.unionAll(scheduledOf(range)), scheduledOf(ranges[0]))
-		.as('candidates');
-	// 候補を読むときに行の列も読み、近い順に上限まで切ったものをそのまま返す（選んだ ID から課題を引き直さない）
+	// 行に出すものと、グループ分け（担当者・マイルストーン）・編集の可否に使うものだけを読み、近い順に上限まで切ったものを
+	// そのまま返す（選んだ ID から課題を引き直さない）。名前（担当者・マイルストーン）は同じ batch で読む一覧から
+	// listTimeline で付ける（行ごとに引くと D1 の読み取りが増える）
 	const scheduled = db
 		.select({
-			id: candidates.id,
-			number: candidates.number,
-			distance: candidates.distance,
-			title: candidates.title,
-			status: candidates.status,
-			startDate: candidates.startDate,
-			dueDate: candidates.dueDate,
-			milestoneId: candidates.milestoneId,
-			assigneeIds: candidates.assigneeIds,
-			reporterId: candidates.reporterId
+			id: issue.id,
+			number: issue.number,
+			distance: distance.as('distance'),
+			title: issue.title,
+			status: issue.status,
+			startDate: issue.startDate,
+			dueDate: issue.dueDate,
+			milestoneId: issue.milestoneId,
+			assigneeIds: issue.assigneeIds,
+			reporterId: issue.reporterId
 		})
-		.from(candidates)
-		.orderBy(candidates.distance, candidates.number)
+		.from(issue)
+		.where(and(where, statusRange, dated))
+		.orderBy(sql`distance`, issue.number)
 		.limit(SCHEDULED_LIMIT + 1);
 	// 日付のない未完了の課題が 1 件でもあるか。未完了のステータスごとに索引（ステータス・終わる日が null）を引き、
-	// 見つかったところで止める（未完了の課題を範囲で読むと、1 件もないときに未完了の課題をすべて読む）。
-	// 課題のステータスは必ずプロジェクトのステータスにある（ステータスを消すときは課題を移す）
+	// 見つかったところで止める（未完了の課題を範囲で読むと、1 件もないときに未完了の課題をすべて読む）
 	const unscheduledStatus =
 		status === undefined || status === 'open'
-			? sql`${issue.status} in (select ${issueStatus.key} from ${issueStatus}
-				where ${and(of(issueStatus.projectId), ne(issueStatus.key, DONE_STATUS))})`
+			? openStatuses
 			: status === DONE_STATUS
 				? sql`0`
 				: eq(issue.status, status);
 	const unscheduled = db
 		.select({ one: sql`1` })
 		.from(issue)
-		.where(
-			and(where, unscheduledStatus, sql`coalesce(${issue.dueDate}, ${issue.startDate}) is null`)
-		)
+		.where(and(where, unscheduledStatus, sql`${end} is null`))
 		.limit(1);
 	return {
 		scheduled,

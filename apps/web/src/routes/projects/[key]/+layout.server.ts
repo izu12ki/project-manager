@@ -1,4 +1,4 @@
-import { can } from '#lib/server/authz.ts';
+import { can, canHeavy, DEFAULT_HEAVY_OPS_POLICY } from '#lib/server/authz.ts';
 import { appContext } from '#lib/server/context.ts';
 import { handleLoad } from '#lib/server/errors.ts';
 import { getProjectLayoutRows } from '#lib/server/services/project-access.ts';
@@ -15,7 +15,7 @@ export const load: LayoutServerLoad = async ({ locals, params }) => {
 			isAdmin: ctx.actor.role === 'admin',
 			canCreateIssue: can(ctx.actor, 'issue:create'),
 			canChangeStatus: can(ctx.actor, 'issue:changeStatus'),
-			canExport: can(ctx.actor, 'issue:export'),
+			canExport: canHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY),
 			canBulkEdit: can(ctx.actor, 'issue:edit')
 		};
 	});

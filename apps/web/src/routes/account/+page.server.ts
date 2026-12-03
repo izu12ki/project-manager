@@ -2,7 +2,7 @@ import { fail, isActionFailure } from '@sveltejs/kit';
 import { APIError } from 'better-auth/api';
 import * as v from 'valibot';
 import { appContext } from '#lib/server/context.ts';
-import { authorize, can } from '#lib/server/authz.ts';
+import { authorize, can, canHeavy, DEFAULT_HEAVY_OPS_POLICY } from '#lib/server/authz.ts';
 import { handleAction } from '#lib/server/errors.ts';
 import {
 	PASSWORD_CHANGE_FAILURE_LIMIT,
@@ -27,7 +27,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 		getSlackStatus(ctx),
 		getEmailNotificationStatus(ctx),
 		// API キーは閲覧者には欄ごと出さない
-		can(ctx.actor, 'api:use') ? listApiKeys(ctx) : null
+		canHeavy(ctx.actor, 'api', DEFAULT_HEAVY_OPS_POLICY) ? listApiKeys(ctx) : null
 	]);
 	return {
 		slack,

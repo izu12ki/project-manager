@@ -1,7 +1,7 @@
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
-import { authorize, type Actor } from '../authz';
+import { authorize, authorizeHeavy, DEFAULT_HEAVY_OPS_POLICY, type Actor } from '../authz';
 import type { AppContext, BaseContext } from '../context';
 import type { DB } from '../db';
 import { apiKey, user } from '../db/schema';
@@ -31,7 +31,7 @@ const CreateInput = v.object({
 });
 
 export async function createApiKey(ctx: AppContext, input: unknown): Promise<{ token: string }> {
-	authorize(ctx.actor, 'api:use');
+	authorizeHeavy(ctx.actor, 'api', DEFAULT_HEAVY_OPS_POLICY);
 	const data = parse(CreateInput, input);
 	const [{ active }] = await ctx.db
 		.select({ active: count() })
@@ -69,7 +69,7 @@ export async function listApiKeys(ctx: AppContext) {
 }
 
 export async function revokeApiKey(ctx: AppContext, id: string): Promise<void> {
-	authorize(ctx.actor, 'api:use');
+	authorizeHeavy(ctx.actor, 'api', DEFAULT_HEAVY_OPS_POLICY);
 	const rows = await ctx.db
 		.update(apiKey)
 		.set({ revokedAt: new Date() })

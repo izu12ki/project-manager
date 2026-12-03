@@ -16,7 +16,7 @@ import {
 import { parseListFilters } from '#lib/issue-filters.ts';
 import { parseIssueSort } from '#lib/issue-sort.ts';
 import { todayJst } from '#lib/labels.ts';
-import { authorize } from '../authz';
+import { authorize, authorizeHeavy, DEFAULT_HEAVY_OPS_POLICY } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
@@ -45,7 +45,7 @@ export async function listExportIssueIds(
 		pageSize = EXPORT_ID_PAGE
 	}: { offset?: number; max?: number; pageSize?: number } = {}
 ): Promise<{ ids: string[]; more: boolean }> {
-	authorize(ctx.actor, 'issue:export');
+	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	const { db } = ctx;
 	const { where, order } = matchingList(ctx, key, search);
 	const limit = Math.max(0, Math.min(pageSize, max - offset));
@@ -153,7 +153,7 @@ export async function getExportIssues(
 	key: string,
 	ids: string[]
 ): Promise<ExportIssue[]> {
-	authorize(ctx.actor, 'issue:export');
+	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	checkIds(ids);
 	const { db } = ctx;
 	const [access, rows] = await ctx.readBatch([
@@ -196,7 +196,7 @@ export async function getExportCustomFields(
 	ctx: AppContext,
 	key: string
 ): Promise<CustomFieldDef[]> {
-	authorize(ctx.actor, 'issue:export');
+	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	const { db } = ctx;
 	const [access, rows] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
@@ -213,7 +213,7 @@ export async function getExportComments(
 	ids: string[],
 	offset: number
 ): Promise<ExportComment[]> {
-	authorize(ctx.actor, 'issue:export');
+	authorizeHeavy(ctx.actor, 'export', DEFAULT_HEAVY_OPS_POLICY);
 	checkIds(ids);
 	const { db } = ctx;
 	const [access, rows] = await ctx.readBatch([

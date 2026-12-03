@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { can, isAllowedAuthRequest, type Action, type Actor } from './authz';
+import {
+	authorizeHeavy,
+	can,
+	canHeavy,
+	DEFAULT_HEAVY_OPS_POLICY,
+	isAllowedAuthRequest,
+	type Action,
+	type Actor,
+	type HeavyOp,
+	type HeavyOpsPolicy
+} from './authz';
+import { AppError } from './errors';
 
 const admin: Actor = { id: 'a', name: 'A', email: 'a@x', role: 'admin' };
 const member: Actor = { id: 'm', name: 'M', email: 'm@x', role: 'member' };
@@ -10,7 +21,7 @@ const viewer: Actor = { id: 'v', name: 'V', email: 'v@x', role: 'viewer' };
 const table: [Action, Parameters<typeof can>[2], boolean, boolean, boolean, boolean][] = [
 	['user:manage', {}, true, false, false, false],
 	['project:manage', {}, true, false, false, false],
-	['api:use', {}, true, true, true, false],
+	['settings:manage', {}, true, false, false, false],
 	['issue:create', {}, true, true, true, false],
 	['comment:create', {}, true, true, true, false],
 	['issue:edit', { reporterId: 'x' }, true, true, true, false],
@@ -19,7 +30,6 @@ const table: [Action, Parameters<typeof can>[2], boolean, boolean, boolean, bool
 	['issue:changeStatus', { reporterId: 'x' }, true, true, true, false],
 	['issue:assign', {}, true, true, true, false],
 	['issue:delete', {}, true, true, false, false],
-	['issue:export', {}, true, true, false, false],
 	['comment:modify', { authorId: 'x' }, true, false, false, false],
 	['comment:modify', { authorId: 'm' }, true, true, false, false],
 	['comment:modify', { authorId: 'g' }, true, false, true, false],
@@ -40,6 +50,54 @@ describe('can', () => {
 		expect(can(member, action, res)).toBe(m);
 		expect(can(guest, action, res)).toBe(g);
 		expect(can(viewer, action, res)).toBe(v);
+	});
+});
+
+describe('canHeavy', () => {
+	const ops: HeavyOp[] = ['api', 'export', 'bulkEdit'];
+	const only = (min: 'admin' | 'member' | 'guest'): HeavyOpsPolicy => ({
+		api: min,
+		export: min,
+		bulkEdit: min
+	});
+
+	it('管理者はどの設定でも使える', () => {
+		for (const op of ops) expect(canHeavy(admin, op, only('admin'))).toBe(true);
+	});
+
+	it('閲覧者はどの設定でも使えない', () => {
+		for (const op of ops) expect(canHeavy(viewer, op, only('guest'))).toBe(false);
+	});
+
+	it('既定値は今までと同じ（CSV 出力だけメンバー以上）', () => {
+		const p = DEFAULT_HEAVY_OPS_POLICY;
+		expect(p).toEqual({ api: 'guest', export: 'member', bulkEdit: 'guest' });
+		for (const op of ops) expect(canHeavy(member, op, p)).toBe(true);
+		expect(canHeavy(guest, 'export', p)).toBe(false);
+		expect(canHeavy(guest, 'api', p)).toBe(true);
+		expect(canHeavy(guest, 'bulkEdit', p)).toBe(true);
+	});
+
+	it('CSV 出力は guest が保存されていてもゲストには広げない', () => {
+		expect(canHeavy(guest, 'export', only('guest'))).toBe(false);
+		expect(canHeavy(member, 'export', only('guest'))).toBe(true);
+	});
+
+	it('最低ロールより下のロールは使えない', () => {
+		const p: HeavyOpsPolicy = { ...DEFAULT_HEAVY_OPS_POLICY, api: 'member' };
+		expect(canHeavy(guest, 'api', p)).toBe(false);
+		expect(canHeavy(member, 'api', p)).toBe(true);
+		expect(canHeavy(member, 'api', { ...p, api: 'admin' })).toBe(false);
+	});
+
+	it('authorizeHeavy は使えないとき forbidden', () => {
+		expect(() => authorizeHeavy(guest, 'bulkEdit', only('member'))).toThrow(AppError);
+		try {
+			authorizeHeavy(guest, 'bulkEdit', only('member'));
+		} catch (e) {
+			expect((e as AppError).code).toBe('forbidden');
+		}
+		expect(() => authorizeHeavy(member, 'bulkEdit', only('member'))).not.toThrow();
 	});
 });
 

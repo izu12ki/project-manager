@@ -35,6 +35,19 @@ export function isOffDay(date: string): boolean {
 }
 
 /** 'M/D' */
+/**
+ * 月の見出しの文字。月の幅（px、標準の文字サイズで）に収まる形を選ぶ。日の表示（1 日が 24px 以上）は「11月」、
+ * 週の表示は「2026年11月」。幅が足りなければ年を省き、それでも足りなければ出さない（隣の月の見出しと重ならないように）
+ */
+export function monthLabel(date: string, widthPx: number, dayScale: boolean): string {
+	const month = `${Number(date.slice(5, 7))}月`;
+	if (!dayScale && widthPx >= MONTH_LABEL_FULL_PX) return `${date.slice(0, 4)}年${month}`;
+	return widthPx >= MONTH_LABEL_SHORT_PX ? month : '';
+}
+/** 「2026年11月」・「11月」が左右の余白（6px ずつ）込みで収まる幅（px） */
+const MONTH_LABEL_FULL_PX = 84;
+const MONTH_LABEL_SHORT_PX = 40;
+
 export function shortDate(date: string): string {
 	return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 }

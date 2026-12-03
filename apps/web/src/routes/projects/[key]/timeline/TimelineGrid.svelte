@@ -10,6 +10,7 @@
 		diffDays,
 		dragDelta,
 		firstRows,
+		monthLabel,
 		shortDate,
 		weekday,
 		type Dated,
@@ -87,7 +88,7 @@
 	function syncScroll(from: HTMLDivElement | undefined, to: HTMLDivElement | undefined) {
 		if (from && to && to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft;
 	}
-	/** 伸縮ハンドル（左右 8px）の間に掴める中央が残る最小のバー幅 */
+	/** 伸縮の取っ手をバーの内側にも 4px ずつ入れて、なお掴める中央が残る最小のバー幅。これより短いバーでは取っ手を外側だけに置く */
 	const MIN_GRIP_W = 24;
 	const WEEKDAYS = '日月火水木金土';
 	const cells = $derived(dayCells(range));
@@ -114,8 +115,6 @@
 	const colOf = (date: string) => diffDays(range.from, date);
 	const inRange = (date: string | null): date is string =>
 		!!date && date >= range.from && date <= range.to;
-	const monthLabel = (date: string) =>
-		wide ? `${Number(date.slice(5, 7))}月` : `${date.slice(0, 4)}年${Number(date.slice(5, 7))}月`;
 	const period = (d: Dated) => {
 		const s = d.startDate ?? d.dueDate;
 		const e = d.dueDate ?? d.startDate;
@@ -231,7 +230,7 @@
 					<div class="track">
 						{#each months as m (m.date)}
 							<div class="month" style:left={colW(m.col)} style:width={colW(m.span)}>
-								<span>{monthLabel(m.date)}</span>
+								<span>{monthLabel(m.date, m.span * range.dayWidth, wide)}</span>
 							</div>
 						{/each}
 					</div>
@@ -306,11 +305,10 @@
 						{#each g.items as item (item.id)}
 							{@const dates = shown(item)}
 							{@const span = barSpan(dates, range)}
-							{@const grip =
-								item.canEdit &&
-								!!onsave &&
+							{@const resizable = item.canEdit && !!onsave && span?.kind === 'in'}
+							{@const narrow =
 								span?.kind === 'in' &&
-								(span.endCol - span.startCol + 1) * range.dayWidth >= MIN_GRIP_W}
+								(span.endCol - span.startCol + 1) * range.dayWidth < MIN_GRIP_W}
 							<div class="row" class:selected={selected === item.number}>
 								<div class="name">
 									<a
@@ -325,7 +323,6 @@
 								</div>
 								<div class="track">
 									{#if span?.kind === 'in'}
-										<!-- svelte-ignore a11y_no_static_element_interactions -->
 										<a
 											href={href(item)}
 											class="bar"
@@ -336,6 +333,7 @@
 											class:clip-end={span.clippedEnd}
 											class:open-start={span.missingStart}
 											class:open-end={span.missingDue}
+											class:narrow
 											style:--l={span.startCol}
 											style:--w={span.endCol - span.startCol + 1}
 											style:--c={statusColor(page.data.statuses, item.status)}
@@ -347,24 +345,33 @@
 											onpointerdown={(e) => begin(e, item, 'move')}
 											onclick={(e) => openSheet(e, item)}
 										>
-											{#if grip && !span.clippedStart}
-												<!-- svelte-ignore a11y_no_static_element_interactions -->
-												<span
-													class="handle start"
-													data-handle="start"
-													onpointerdown={(e) => begin(e, item, 'start')}
-												></span>
-											{/if}
 											<span class="bar-text">{projectKey}-{item.number}</span>
-											{#if grip && !span.clippedEnd}
-												<!-- svelte-ignore a11y_no_static_element_interactions -->
-												<span
-													class="handle end"
-													data-handle="end"
-													onpointerdown={(e) => begin(e, item, 'end')}
-												></span>
-											{/if}
 										</a>
+										<!-- 伸縮の取っ手はバーの外側（バーは overflow: hidden）に置き、短いバーでも掴めるようにする -->
+										{#if resizable && !span.clippedStart}
+											<!-- svelte-ignore a11y_no_static_element_interactions -->
+											<span
+												class="handle start"
+												class:narrow
+												data-handle="start"
+												data-number={item.number}
+												style:left={colW(span.startCol)}
+												style:--c={statusColor(page.data.statuses, item.status)}
+												onpointerdown={(e) => begin(e, item, 'start')}
+											></span>
+										{/if}
+										{#if resizable && !span.clippedEnd}
+											<!-- svelte-ignore a11y_no_static_element_interactions -->
+											<span
+												class="handle end"
+												class:narrow
+												data-handle="end"
+												data-number={item.number}
+												style:left={colW(span.endCol + 1)}
+												style:--c={statusColor(page.data.statuses, item.status)}
+												onpointerdown={(e) => begin(e, item, 'end')}
+											></span>
+										{/if}
 										{#if drag?.moved && drag.item.id === item.id}
 											<span class="drag-label" style:left={colW(span.startCol)} style:top="-2px">
 												{period(dates)}
@@ -477,10 +484,12 @@
 		position: relative;
 		min-width: 100%;
 	}
+	/* 見出しの文字は月の幅に収まる形を選ぶ（monthLabel）。それでもはみ出す分は隣の月に重ねずに切る（clip は sticky を妨げない） */
 	.month {
 		position: absolute;
 		top: 0;
 		bottom: 0;
+		overflow: clip;
 		padding: 0 6px;
 		border-left: 1px solid var(--border);
 		font-size: calc(0.75 * var(--timeline-unit));
@@ -675,6 +684,15 @@
 			opacity: 0.5;
 		}
 
+		/* 短いバーは余白で日付の幅より広がらないようにする（取っ手がバーの外側に来るように） */
+		.bar.narrow {
+			padding: 0;
+		}
+
+		.bar.narrow .bar-text {
+			display: none;
+		}
+
 		.bar.open-start {
 			border-left-style: dashed;
 		}
@@ -721,21 +739,64 @@
 			box-shadow: 0 0 0 2px var(--ring-soft);
 		}
 
+		/*
+		 * 伸縮の取っ手。バーの端から外側へ 10px、内側へ 4px を掴める範囲にする（1 日だけのバーや、週の表示の短いバーでも掴める）。
+		 * 短いバー（.narrow）では内側に入れず、バーの中央を移動のために残す
+		 */
 		.handle {
 			position: absolute;
-			top: 0;
-			bottom: 0;
-			width: 8px;
+			top: calc(0.375 * var(--timeline-unit));
+			height: calc(1.25 * var(--timeline-unit));
+			z-index: 2;
+			width: 14px;
 			cursor: ew-resize;
 			touch-action: none;
 		}
 
 		.handle.start {
-			left: 0;
+			transform: translateX(-10px);
 		}
 
 		.handle.end {
-			right: 0;
+			transform: translateX(-4px);
+		}
+
+		.handle.narrow {
+			width: 10px;
+		}
+
+		.handle.narrow.end {
+			transform: none;
+		}
+
+		/* 取っ手の位置を示す線（バーの端のすぐ外側）。行にカーソルを合わせたときだけ出す */
+		.handle::after {
+			content: '';
+			position: absolute;
+			top: 3px;
+			bottom: 3px;
+			left: 6px;
+			width: 3px;
+			border-radius: 2px;
+			background: var(--c);
+			opacity: 0;
+			transition: opacity 0.1s;
+		}
+
+		.handle.end::after {
+			left: 5px;
+		}
+
+		.handle.narrow.end::after {
+			left: 1px;
+		}
+
+		.row:hover .handle::after {
+			opacity: 0.6;
+		}
+
+		.handle:hover::after {
+			opacity: 1;
 		}
 
 		.drag-label {

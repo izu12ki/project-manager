@@ -4,6 +4,7 @@ import type { DB } from '../db';
 import { apiKey, user } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedUser } from '../test-utils';
 import { authenticateApiKey, createApiKey, listApiKeys, revokeApiKey } from './api-keys';
+import { updateHeavyOpsPolicy } from './instance-settings';
 
 let db: DB;
 let base: ReturnType<typeof createTestBase>;
@@ -72,6 +73,53 @@ describe('api keys', () => {
 		await expect(createApiKey(ctxOf(base, viewer), { name: 'CLI' })).rejects.toMatchObject({
 			code: 'forbidden'
 		});
+	});
+
+	it('管理者が API を管理者のみに絞ると、メンバーのキーは使えず（forbidden）、戻すと同じキーがまた使える', async () => {
+		const admin = await seedUser(db, 'admin');
+		const member = await seedUser(db, 'member');
+		const { token } = await createApiKey(ctxOf(base, member), { name: 'CLI' });
+		const adminToken = (await createApiKey(ctxOf(base, admin), { name: 'CLI' })).token;
+		await updateHeavyOpsPolicy(ctxOf(base, admin), {
+			api: 'admin',
+			export: 'member',
+			bulkEdit: 'guest'
+		});
+		await expect(authenticateApiKey(createTestBase(db), token)).rejects.toMatchObject({
+			code: 'forbidden',
+			message: '管理者が API キーの利用を限っています'
+		});
+		expect((await authenticateApiKey(createTestBase(db), adminToken))?.actor.id).toBe(admin.id);
+		await updateHeavyOpsPolicy(ctxOf(base, admin), {
+			api: 'guest',
+			export: 'member',
+			bulkEdit: 'guest'
+		});
+		expect((await authenticateApiKey(createTestBase(db), token))?.actor.id).toBe(member.id);
+	});
+
+	it('API を絞られた人は、キーを作れないが、一覧と無効化はできる', async () => {
+		const admin = await seedUser(db, 'admin');
+		const member = await seedUser(db, 'member');
+		const ctx = ctxOf(base, member);
+		await createApiKey(ctx, { name: 'CLI' });
+		await updateHeavyOpsPolicy(ctxOf(base, admin), {
+			api: 'admin',
+			export: 'member',
+			bulkEdit: 'guest'
+		});
+		const restricted = ctxOf(createTestBase(db), member);
+		await expect(createApiKey(restricted, { name: 'again' })).rejects.toMatchObject({
+			code: 'forbidden'
+		});
+		const [k] = await listApiKeys(restricted);
+		await revokeApiKey(restricted, k.id);
+		expect(await listApiKeys(restricted)).toHaveLength(0);
+	});
+
+	it('閲覧者はキーの一覧も見られない（forbidden）', async () => {
+		const viewer = await seedUser(db, 'viewer');
+		await expect(listApiKeys(ctxOf(base, viewer))).rejects.toMatchObject({ code: 'forbidden' });
 	});
 
 	it('有効なキーは 1 人 10 本まで。無効化すると、また作れる', async () => {

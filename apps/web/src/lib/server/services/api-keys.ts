@@ -1,14 +1,15 @@
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
-import { authorize, authorizeHeavy, DEFAULT_HEAVY_OPS_POLICY, type Actor } from '../authz';
+import { authorize, authorizeHeavy, canHeavy, type Actor } from '../authz';
 import type { AppContext, BaseContext } from '../context';
 import type { DB } from '../db';
-import { apiKey, user } from '../db/schema';
+import { apiKey, instanceSetting, user } from '../db/schema';
 import { AppError } from '../errors';
 import type { Limit } from '../ratelimit';
 import { randomToken, sha256Hex } from '../tokens';
 import { parse } from '../validation';
+import { getHeavyOpsPolicy, toHeavyOpsPolicy } from './instance-settings';
 
 /** 人ごとのレート制限（key は `app:api-user:<userId>`）。キーを増やしても回数は増えない */
 export const API_RATE_LIMIT: Limit = { windowMs: 60_000, max: 120 };
@@ -31,7 +32,7 @@ const CreateInput = v.object({
 });
 
 export async function createApiKey(ctx: AppContext, input: unknown): Promise<{ token: string }> {
-	authorizeHeavy(ctx.actor, 'api', DEFAULT_HEAVY_OPS_POLICY);
+	authorizeHeavy(ctx.actor, 'api', await getHeavyOpsPolicy(ctx));
 	const data = parse(CreateInput, input);
 	const [{ active }] = await ctx.db
 		.select({ active: count() })
@@ -54,7 +55,9 @@ export async function createApiKey(ctx: AppContext, input: unknown): Promise<{ t
 	return { token };
 }
 
+/** 管理者が API を絞っていても、自分のキーの一覧と無効化はできる（閲覧者だけ断る） */
 export async function listApiKeys(ctx: AppContext) {
+	authorize(ctx.actor, 'account:modify');
 	return ctx.db
 		.select({
 			id: apiKey.id,
@@ -69,7 +72,7 @@ export async function listApiKeys(ctx: AppContext) {
 }
 
 export async function revokeApiKey(ctx: AppContext, id: string): Promise<void> {
-	authorizeHeavy(ctx.actor, 'api', DEFAULT_HEAVY_OPS_POLICY);
+	authorize(ctx.actor, 'account:modify');
 	const rows = await ctx.db
 		.update(apiKey)
 		.set({ revokedAt: new Date() })
@@ -91,6 +94,7 @@ export function revokeAllApiKeysQuery(db: DB, userId: string) {
 
 /**
  * 生のトークン（`Bearer ` 除去済み）から持ち主の actor を引く。無効・無効化したキー、無効化された人、閲覧者は null。
+ * 管理者が API を使えるロールを絞っていて、持ち主のロールが外れていれば forbidden（キーは消さない）。
  * 役割は毎回引くので、閲覧者に変えた人のキーはすぐ止まる
  */
 export async function authenticateApiKey(
@@ -105,10 +109,15 @@ export async function authenticateApiKey(
 			userId: user.id,
 			name: user.name,
 			email: user.email,
-			role: user.role
+			role: user.role,
+			// 重い操作の設定（行がなければ null。同じ問い合わせで読み、往復を増やさない）
+			apiMinRole: instanceSetting.apiMinRole,
+			exportMinRole: instanceSetting.exportMinRole,
+			bulkEditMinRole: instanceSetting.bulkEditMinRole
 		})
 		.from(apiKey)
 		.innerJoin(user, eq(user.id, apiKey.userId))
+		.leftJoin(instanceSetting, eq(instanceSetting.id, 1))
 		.where(
 			and(
 				eq(apiKey.tokenHash, await sha256Hex(token)),
@@ -118,6 +127,22 @@ export async function authenticateApiKey(
 			)
 		);
 	if (!row) return null;
+	const actor: Actor = { id: row.userId, name: row.name, email: row.email, role: row.role };
+	const policy = toHeavyOpsPolicy(
+		row.apiMinRole === null
+			? []
+			: [
+					{
+						apiMinRole: row.apiMinRole,
+						exportMinRole: row.exportMinRole ?? '',
+						bulkEditMinRole: row.bulkEditMinRole ?? ''
+					}
+				]
+	);
+	// 管理者が API を絞ったロールのキーは、消さずに止める（設定を戻せばまた使える）
+	if (!canHeavy(actor, 'api', policy)) {
+		throw new AppError('forbidden', '管理者が API キーの利用を限っています');
+	}
 	const now = Date.now();
 	if (!row.lastUsedAt || now - row.lastUsedAt.getTime() >= LAST_USED_INTERVAL_MS) {
 		base.waitUntil(
@@ -128,8 +153,5 @@ export async function authenticateApiKey(
 				.catch((e) => console.error('api key lastUsedAt update failed', e))
 		);
 	}
-	return {
-		actor: { id: row.userId, name: row.name, email: row.email, role: row.role },
-		apiKeyId: row.id
-	};
+	return { actor, apiKeyId: row.id };
 }

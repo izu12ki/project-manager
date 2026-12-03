@@ -2,7 +2,7 @@ import { fail, isActionFailure } from '@sveltejs/kit';
 import { APIError } from 'better-auth/api';
 import * as v from 'valibot';
 import { appContext } from '#lib/server/context.ts';
-import { authorize, can, canHeavy, DEFAULT_HEAVY_OPS_POLICY } from '#lib/server/authz.ts';
+import { authorize, can, canHeavy } from '#lib/server/authz.ts';
 import { handleAction } from '#lib/server/errors.ts';
 import {
 	PASSWORD_CHANGE_FAILURE_LIMIT,
@@ -11,6 +11,7 @@ import {
 	recordPasswordChangeSuccess
 } from '#lib/server/ratelimit.ts';
 import { createApiKey, listApiKeys, revokeApiKey } from '#lib/server/services/api-keys.ts';
+import { getHeavyOpsPolicy } from '#lib/server/services/instance-settings.ts';
 import {
 	disableSlack,
 	enableSlack,
@@ -23,18 +24,20 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const ctx = appContext(locals);
-	const [slack, email, apiKeys] = await Promise.all([
+	const [slack, email, apiKeys, policy] = await Promise.all([
 		getSlackStatus(ctx),
 		getEmailNotificationStatus(ctx),
-		// API キーは閲覧者には欄ごと出さない
-		canHeavy(ctx.actor, 'api', DEFAULT_HEAVY_OPS_POLICY) ? listApiKeys(ctx) : null
+		// API キーは閲覧者には欄ごと出さない。管理者が API を絞っていても、今あるキーの一覧と無効化は出す
+		can(ctx.actor, 'account:modify') ? listApiKeys(ctx) : null,
+		getHeavyOpsPolicy(ctx)
 	]);
 	return {
 		slack,
 		email,
 		// 閲覧者（公開デモの共用アカウントなど）は表示名・パスワード・通知を変えられない
 		canModifyAccount: can(ctx.actor, 'account:modify'),
-		apiKeys
+		apiKeys,
+		canCreateApiKey: canHeavy(ctx.actor, 'api', policy)
 	};
 };
 
@@ -56,6 +59,8 @@ async function cardAction<T, K extends 'slack' | 'apiKey'>(key: K, fn: () => Pro
 }
 const slackAction = <T>(fn: () => Promise<T>) => cardAction('slack', fn);
 const apiKeyAction = <T>(fn: () => Promise<T>) => cardAction('apiKey', fn);
+const API_RESTRICTED =
+	'管理者が API キーを使えるロールを限っているため、新しいキーは作れません。今あるキーも使えません（無効化はできます）';
 
 export const actions: Actions = {
 	updateName: async ({ request, locals }) =>
@@ -123,14 +128,17 @@ export const actions: Actions = {
 			await setEmailNotifications(appContext(locals), false);
 			return { emailDisabled: true };
 		}),
-	createApiKey: async ({ request, locals }) =>
-		apiKeyAction(async () => {
-			const { token } = await createApiKey(
-				appContext(locals),
-				formObject(await request.formData())
-			);
+	createApiKey: async ({ request, locals }) => {
+		const ctx = appContext(locals);
+		// 開いたままの画面から送られたとき、404 ではなくカードに理由を出す（handleAction は forbidden を 404 にする）
+		if (!canHeavy(ctx.actor, 'api', await getHeavyOpsPolicy(ctx))) {
+			return fail(403, { message: API_RESTRICTED, fields: {}, apiKey: true as const });
+		}
+		return apiKeyAction(async () => {
+			const { token } = await createApiKey(ctx, formObject(await request.formData()));
 			return { apiKeyToken: token };
-		}),
+		});
+	},
 	revokeApiKey: async ({ request, locals }) =>
 		apiKeyAction(async () => {
 			const { id } = parse(v.object({ id: v.string() }), formObject(await request.formData()));

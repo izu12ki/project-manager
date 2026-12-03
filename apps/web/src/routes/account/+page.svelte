@@ -248,20 +248,27 @@
 					<p class="hint">この画面を離れると二度と表示されません。</p>
 				</div>
 			{/if}
-			<form method="POST" action="?/createApiKey" use:enhance class="flex items-end gap-3">
-				<div class="field flex-1">
-					<label class="label" for="api-key-name">名前</label>
-					<input
-						class="input"
-						id="api-key-name"
-						name="name"
-						required
-						maxlength={50}
-						placeholder="例: 集計スクリプト"
-					/>
-				</div>
-				<button type="submit" class="btn btn-primary">作成</button>
-			</form>
+			{#if !data.canCreateApiKey}
+				<p class="hint" role="note">
+					管理者が API
+					キーを使えるロールを限っているため、新しいキーは作れません。今あるキーも使えません（無効化はできます）。
+				</p>
+			{:else}
+				<form method="POST" action="?/createApiKey" use:enhance class="flex items-end gap-3">
+					<div class="field flex-1">
+						<label class="label" for="api-key-name">名前</label>
+						<input
+							class="input"
+							id="api-key-name"
+							name="name"
+							required
+							maxlength={50}
+							placeholder="例: 集計スクリプト"
+						/>
+					</div>
+					<button type="submit" class="btn btn-primary">作成</button>
+				</form>
+			{/if}
 			{#if data.apiKeys.length}
 				<ul class="grid gap-2" aria-label="API キー一覧">
 					{#each data.apiKeys as key (key.id)}

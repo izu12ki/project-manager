@@ -1285,6 +1285,36 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('マイルストーン').selectOption({ label: 'v1.0（11/30 リリース）' });
 	await expect(page.getByTestId('column-in_progress').getByTestId('card-1')).toBeVisible();
 
+	// 10a. 管理者が「設定」で CSV 出力を管理者のみにすると、メンバーの課題一覧からボタンが消え、戻すとまた出る
+	const memberPage = await browser.newPage({ baseURL });
+	await watchProblems(memberPage.context(), problems);
+	await login(memberPage, 'member@example.com');
+	await memberPage.goto('/projects/ACME');
+	await expect(memberPage.getByRole('button', { name: 'CSV 出力' })).toBeVisible();
+	const saveHeavyOps = async (exportRole: string) => {
+		await page.goto('/admin/settings');
+		await page.getByLabel('課題一覧の CSV 出力').selectOption({ label: exportRole });
+		await page.getByRole('button', { name: '保存' }).click();
+		await expect(page.getByText('保存しました')).toBeVisible();
+	};
+	await page
+		.getByRole('navigation', { name: 'メインメニュー' })
+		.getByRole('link', { name: '設定', exact: true })
+		.click();
+	await expect(page).toHaveURL(/\/admin\/settings$/);
+	await expect(page.getByLabel('課題一覧の CSV 出力').locator('option')).toHaveText([
+		'管理者のみ',
+		'管理者とメンバー'
+	]);
+	await saveHeavyOps('管理者のみ');
+	await memberPage.reload();
+	await expect(memberPage.getByRole('row', { name: /ログインできない/ })).toBeVisible();
+	await expect(memberPage.getByRole('button', { name: 'CSV 出力' })).toHaveCount(0);
+	await saveHeavyOps('管理者とメンバー');
+	await memberPage.reload();
+	await expect(memberPage.getByRole('button', { name: 'CSV 出力' })).toBeVisible();
+	await memberPage.close();
+
 	// 10b. 管理者が課題一覧を CSV に出力する（Backlog の課題 CSV と同じ列。既定は Shift_JIS、UTF-8 は BOM 付き）
 	await page.goto('/projects/ACME?status=all');
 	const exportButton = page.getByRole('button', { name: 'CSV 出力' });

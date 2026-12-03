@@ -223,10 +223,26 @@ describe('applyDrag', () => {
 			startDate: '2026-10-06',
 			dueDate: '2026-10-09'
 		});
-		expect(applyDrag({ startDate: '2026-10-06', dueDate: null }, 'end', -3)).toEqual({
-			startDate: '2026-10-06',
+	});
+
+	it('片方だけの課題は、入っている側の端を動かしても反対側の端を残して伸ばす', () => {
+		expect(applyDrag({ startDate: null, dueDate: '2026-10-08' }, 'end', 2)).toEqual({
+			startDate: '2026-10-08',
+			dueDate: '2026-10-10'
+		});
+		expect(applyDrag({ startDate: '2026-10-06', dueDate: null }, 'start', -2)).toEqual({
+			startDate: '2026-10-04',
 			dueDate: '2026-10-06'
 		});
+	});
+
+	it('1 日分のバーを縮める向きに動かしても、日付を変えない', () => {
+		const dueOnly = { startDate: null, dueDate: '2026-10-08' };
+		const startOnly = { startDate: '2026-10-06', dueDate: null };
+		expect(applyDrag(dueOnly, 'end', -3)).toEqual(dueOnly);
+		expect(applyDrag(dueOnly, 'start', 3)).toEqual(dueOnly);
+		expect(applyDrag(startOnly, 'end', -3)).toEqual(startOnly);
+		expect(applyDrag(startOnly, 'start', 3)).toEqual(startOnly);
 	});
 });
 

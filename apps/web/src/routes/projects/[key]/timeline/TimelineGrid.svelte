@@ -186,7 +186,9 @@
 		if (!d.moved || !onsave) return;
 		suppressClick = true;
 		setTimeout(() => (suppressClick = false));
-		if (d.delta !== 0) onsave(d.item, applyDrag(d.item, d.mode, d.delta));
+		const next = applyDrag(d.item, d.mode, d.delta);
+		if (next.startDate !== d.item.startDate || next.dueDate !== d.item.dueDate)
+			onsave(d.item, next);
 	}
 
 	/** 修飾キー付き・中クリックはブラウザの既定（新しいタブなど）に任せる。ドラッグ直後のクリックは無視する */

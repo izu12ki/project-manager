@@ -193,25 +193,28 @@ export function dragDelta(dx: number, dayWidth: number): number {
 /**
  * ドラッグ後の日付。開始日 ≦ 期限を保つ。
  * - move: ある方の日付をすべて delta 日ずらす
- * - start: 左端。開始日（なければ期限を起点に新しく開始日）を動かす。期限を超えない
- * - end: 右端。期限（なければ開始日を起点に新しく期限）を動かす。開始日を下回らない
+ * - start: 左端を動かす。表示しているバーの右端（期限、なければ開始日）は動かさず、それを超えない
+ * - end: 右端を動かす。表示しているバーの左端（開始日、なければ期限）は動かさず、それを下回らない
+ * 片方の日付だけの課題（1 日分のバー）は、どちらの端を伸ばしても、欠けている日付に表示している日が入る。
+ * バーの見た目が変わらないとき（1 日分のバーを縮める向き）は、元の日付のまま返す
  */
 export function applyDrag(item: Dated, mode: DragMode, delta: number): Dated {
 	const { startDate: s, dueDate: d } = item;
 	if (mode === 'move') {
 		return { startDate: s && addDays(s, delta), dueDate: d && addDays(d, delta) };
 	}
-	if (mode === 'start') {
-		const base = s ?? d;
-		if (!base) return item;
-		const next = addDays(base, delta);
-		return { startDate: d && next > d ? d : next, dueDate: d };
-	}
-	const base = d ?? s;
-	if (!base) return item;
-	const next = addDays(base, delta);
-	return { startDate: s, dueDate: s && next < s ? s : next };
+	const from = s ?? d;
+	const to = d ?? s;
+	if (!from || !to) return item;
+	const next =
+		mode === 'start'
+			? { startDate: minDate(addDays(from, delta), to), dueDate: to }
+			: { startDate: from, dueDate: maxDate(addDays(to, delta), from) };
+	return next.startDate === from && next.dueDate === to ? item : next;
 }
+
+const minDate = (a: string, b: string) => (a < b ? a : b);
+const maxDate = (a: string, b: string) => (a > b ? a : b);
 
 export interface TimelineIssue extends Dated {
 	id: string;

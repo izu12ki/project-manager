@@ -10,6 +10,7 @@
 		LayoutGrid,
 		ListTodo,
 		LogOut,
+		Settings,
 		Smile,
 		Users
 	} from '@lucide/svelte';
@@ -145,6 +146,13 @@
 					aria-current={path.startsWith('/admin/users') ? 'page' : undefined}
 				>
 					<Users size={16} class="muted-icon" />ユーザー
+				</a>
+				<a
+					href="/admin/settings"
+					class="item row"
+					aria-current={path.startsWith('/admin/settings') ? 'page' : undefined}
+				>
+					<Settings size={16} class="muted-icon" />設定
 				</a>
 			</div>
 		{/if}

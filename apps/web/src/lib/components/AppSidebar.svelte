@@ -46,7 +46,8 @@
 		path === `/projects/${key}` || path.startsWith(`/projects/${key}/`);
 
 	const unread = getUnreadCount();
-	// 遷移ごとと、表示中は 60 秒ごとに取り直す。
+	// 遷移ごとに取り直す。表示している間に定期的には取り直さない（開いたままのタブが、Workers の無料プランの
+	// 1 日のリクエスト数と D1 の読み取りを使い続けないように）。
 	// 最初の表示（type 'enter'）では取り直さない。件数はサーバーでの描画でページに入っている（+layout.server.ts）。
 	// 課題詳細へ移ったときは、IssueView の既読コマンドが既読にした後の件数を返すので取り直さない。
 	// 同時に取り直すと、既読にする前の件数が後から届いてバッジを上書きすることがある
@@ -55,12 +56,6 @@
 		if (type === 'enter') return;
 		if (to?.route.id === '/projects/[key]/issues/[number=int]') return;
 		void unread.refresh();
-	});
-	$effect(() => {
-		const id = setInterval(() => {
-			if (document.visibilityState === 'visible') void unread.refresh();
-		}, 60_000);
-		return () => clearInterval(id);
 	});
 	const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
 	const unreadCount = $derived(unread.current?.notifications ?? 0);

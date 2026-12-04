@@ -1292,11 +1292,18 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await memberPage.goto('/projects/ACME');
 	await expect(memberPage.getByRole('button', { name: 'CSV 出力' })).toBeVisible();
 	const exportSelect = page.getByLabel('課題一覧の CSV 出力');
-	const saveExport = async (label: string) => {
-		await exportSelect.selectOption({ label });
-		await page.getByRole('button', { name: '保存' }).click();
+	// 前の保存のトースト（「保存しました」）が残っていても先へ進まないよう、保存の応答を待つ
+	const saveSetting = async (field: string, label: string) => {
+		await page.getByLabel(field).selectOption({ label });
+		await Promise.all([
+			page.waitForResponse(
+				(r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/admin/settings'
+			),
+			page.getByRole('button', { name: '保存' }).click()
+		]);
 		await expect(page.getByText('保存しました').last()).toBeVisible();
 	};
+	const saveExport = (label: string) => saveSetting('課題一覧の CSV 出力', label);
 	await page
 		.getByRole('navigation', { name: 'メインメニュー' })
 		.getByRole('link', { name: '設定', exact: true })
@@ -1319,6 +1326,23 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page.getByLabel('API キー')).toHaveValue('guest');
 	await memberPage.reload();
 	await expect(memberPage.getByRole('button', { name: 'CSV 出力' })).toBeVisible();
+	// API キーを管理者のみにすると、開いたままのアカウント設定から作ろうとしても理由が出て、開き直すと作成欄が消える。
+	// 戻すとまた作れる
+	await memberPage.goto('/account');
+	const createKey = memberPage.getByRole('button', { name: '作成' });
+	await expect(createKey).toBeVisible();
+	await saveSetting('API キー', '管理者のみ');
+	await memberPage.locator('#api-key-name').fill('集計スクリプト');
+	await createKey.click();
+	await expect(memberPage.getByText(/新しいキーは作れません/)).toBeVisible();
+	await expect(memberPage.getByTestId('api-key-token')).toHaveCount(0);
+	await memberPage.reload();
+	await expect(memberPage.getByRole('note')).toContainText('新しいキーは作れません');
+	await expect(createKey).toHaveCount(0);
+	await saveSetting('API キー', '管理者・メンバー・ゲスト');
+	await memberPage.reload();
+	await expect(createKey).toBeVisible();
+	await expect(memberPage.getByRole('note')).toHaveCount(0);
 	await memberPage.close();
 
 	// 10b. 管理者が課題一覧を CSV に出力する（Backlog の課題 CSV と同じ列。既定は Shift_JIS、UTF-8 は BOM 付き）

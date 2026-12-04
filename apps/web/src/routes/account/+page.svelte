@@ -7,6 +7,7 @@
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import PasswordSubmit from '#lib/components/PasswordSubmit.svelte';
 	import { FONT_SIZES, fontSize } from '#lib/font-size.svelte.ts';
+	import { API_KEY_RESTRICTED_NOTE } from '#lib/heavy-ops.ts';
 	import { formatDate, formatDateTime } from '#lib/labels.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import type { PageProps } from './$types';
@@ -248,20 +249,24 @@
 					<p class="hint">この画面を離れると二度と表示されません。</p>
 				</div>
 			{/if}
-			<form method="POST" action="?/createApiKey" use:enhance class="flex items-end gap-3">
-				<div class="field flex-1">
-					<label class="label" for="api-key-name">名前</label>
-					<input
-						class="input"
-						id="api-key-name"
-						name="name"
-						required
-						maxlength={50}
-						placeholder="例: 集計スクリプト"
-					/>
-				</div>
-				<button type="submit" class="btn btn-primary">作成</button>
-			</form>
+			{#if !data.canCreateApiKey}
+				<p class="hint" role="note">{API_KEY_RESTRICTED_NOTE}。</p>
+			{:else}
+				<form method="POST" action="?/createApiKey" use:enhance class="flex items-end gap-3">
+					<div class="field flex-1">
+						<label class="label" for="api-key-name">名前</label>
+						<input
+							class="input"
+							id="api-key-name"
+							name="name"
+							required
+							maxlength={50}
+							placeholder="例: 集計スクリプト"
+						/>
+					</div>
+					<button type="submit" class="btn btn-primary">作成</button>
+				</form>
+			{/if}
 			{#if data.apiKeys.length}
 				<ul class="grid gap-2" aria-label="API キー一覧">
 					{#each data.apiKeys as key (key.id)}

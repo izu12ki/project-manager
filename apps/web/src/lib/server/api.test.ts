@@ -3,9 +3,10 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { apiError, apiHandler, readJson } from './api';
 import type { DB } from './db';
-import { user } from './db/schema';
+import { rateLimit, user } from './db/schema';
 import { AppError } from './errors';
 import { createApiKey } from './services/api-keys';
+import { updateHeavyOpsPolicy } from './services/instance-settings';
 import { createTestBase, createTestDb, ctxOf, seedUser } from './test-utils';
 
 type ErrBody = { error: { code: string; message: string } };
@@ -79,6 +80,28 @@ describe('apiHandler', () => {
 		);
 		expect(res.status).toBe(201);
 		expect(await res.json()).toEqual({ ok: true });
+	});
+
+	it('管理者が API を絞ったロールのキーは 403 で理由を返し、処理を呼ばず、レート制限も数えない', async () => {
+		const admin = await seedUser(db, 'admin');
+		const member = await seedUser(db, 'member');
+		const { token } = await createApiKey(ctxOf(base, member), { name: 'CLI' });
+		await updateHeavyOpsPolicy(ctxOf(base, admin), {
+			api: 'admin',
+			export: 'member',
+			bulkEdit: 'guest'
+		});
+		let called = false;
+		const res = await apiHandler(eventOf({ Authorization: `Bearer ${token}` }), async () => {
+			called = true;
+			return {};
+		});
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({
+			error: { code: 'forbidden', message: '管理者が API キーの利用を限っています' }
+		});
+		expect(called).toBe(false);
+		expect(await db.select().from(rateLimit)).toHaveLength(0);
 	});
 
 	it('121 回目は 429', async () => {

@@ -608,6 +608,18 @@ export const webhook = sqliteTable(
 	(t) => [index('webhook_project_idx').on(t.projectId)]
 );
 
+/**
+ * インスタンス全体の設定。行は 1 つだけ（id = 1）。行がなければ既定値（authz.ts の DEFAULT_HEAVY_OPS_POLICY）。
+ * *_min_role は、その重い操作を使える最も低いロール（admin / member / guest。authz.ts の HeavyOpsPolicy）
+ */
+export const instanceSetting = sqliteTable('instance_setting', {
+	id: integer().primaryKey(),
+	apiMinRole: text('api_min_role').notNull().default('guest'),
+	exportMinRole: text('export_min_role').notNull().default('member'),
+	bulkEditMinRole: text('bulk_edit_min_role').notNull().default('guest'),
+	updatedAt: updatedAt()
+});
+
 export const INTEGRATION_PROVIDERS = ['slack'] as const;
 export type IntegrationProviderId = (typeof INTEGRATION_PROVIDERS)[number];
 

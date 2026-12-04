@@ -61,6 +61,7 @@
 		const home = { label: 'プロジェクト', href: '/' };
 		if (path === '/admin/projects/new') return [home, { label: '新規プロジェクト' }];
 		if (path.startsWith('/admin/users')) return [{ label: '管理' }, { label: 'ユーザー' }];
+		if (path === '/admin/settings') return [{ label: '管理' }, { label: '設定' }];
 		if (path === '/account') return [{ label: 'アカウント' }];
 		if (path === '/notifications') return [{ label: '通知' }];
 		if (path === '/issues') return [{ label: '自分の課題' }];

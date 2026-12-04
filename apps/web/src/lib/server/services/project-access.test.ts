@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { Actor } from '../authz';
+import { DEFAULT_HEAVY_OPS_POLICY, type Actor } from '../authz';
 import type { DB } from '../db';
 import {
 	createTestBase,
@@ -11,6 +11,7 @@ import {
 } from '../test-utils';
 import { createIssueType, createStatus, listIssueTypesOf, listStatusesOf } from './issue-fields';
 import { getProjectLayoutRows } from './project-access';
+import { updateHeavyOpsPolicy } from './instance-settings';
 import { requireProject } from './projects';
 
 describe('getProjectLayoutRows', () => {
@@ -41,7 +42,8 @@ describe('getProjectLayoutRows', () => {
 			expect(await getProjectLayoutRows(as(actor), 'ACME')).toEqual({
 				project: p,
 				statuses: await listStatusesOf(db, p.id),
-				issueTypes: await listIssueTypesOf(db, p.id)
+				issueTypes: await listIssueTypesOf(db, p.id),
+				policy: DEFAULT_HEAVY_OPS_POLICY
 			});
 		}
 	});
@@ -53,6 +55,12 @@ describe('getProjectLayoutRows', () => {
 		await expect(getProjectLayoutRows(as(admin), 'NOPE')).rejects.toMatchObject({
 			code: 'not_found'
 		});
+	});
+
+	it('returns the heavy-operation policy the admin saved', async () => {
+		const policy = { api: 'member', export: 'admin', bulkEdit: 'member' } as const;
+		await updateHeavyOpsPolicy(as(admin), policy);
+		expect((await getProjectLayoutRows(as(member), 'ACME')).policy).toEqual(policy);
 	});
 
 	it('reads everything in one round trip', async () => {

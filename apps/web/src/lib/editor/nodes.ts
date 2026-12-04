@@ -425,6 +425,10 @@ export const MarkdownNodesExtension = defineExtension({
 	nodes: [MentionNode, ImageNode, RawMarkdownNode, UploadPlaceholderNode],
 	dependencies: [
 		configExtension(MdastExtension, {
+			// 表示（renderMarkdown）は日本語の句読点の横の ** も強調として読むので、書き出しもそれに合わせて
+			// 「**重要。**です」と打ったとおりに書く（既定の strict-commonmark だと「&#x3067;」のような文字参照が入る）。
+			// 読み込みは既定で cjk-friendly
+			exportPunctuation: 'cjk-friendly',
 			importRules: [
 				{ type: 'mention', $import: $importMention },
 				{ type: 'image', $import: $importImage },

@@ -1,6 +1,6 @@
 ---
 title: 必要なもの
-description: デプロイの前に用意するアカウントと、手元の PC に入れるツール
+description: デプロイの前に用意するアカウントと、デプロイ作業をする PC に入れるツール
 ---
 
 ## アカウント
@@ -15,7 +15,7 @@ description: デプロイの前に用意するアカウントと、手元の PC 
 Cloudflare アカウントの作成が必要です。このツールは Cloudflare Workers 上でのみ動作します。
 :::
 
-## 手元の PC
+## デプロイ作業をする PC
 
 - [mise](https://mise.jdx.dev)（Node.js と pnpm をそろえてインストールするため）
 - Git

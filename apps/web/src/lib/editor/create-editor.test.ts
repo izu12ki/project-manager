@@ -39,10 +39,40 @@ const samples = [
 	'![shot](/projects/A/attachments/1)',
 	'1 行目\n2 行目',
 	'~~消す~~ **太字** `code` [l](https://example.com)',
-	'see example.com'
+	'see example.com',
+	// 日本語の句読点・カッコの横の強調。エディタと表示（renderMarkdown）が同じように読むこと
+	'**重要。**です',
+	'**【注意】**明日',
+	'これは**「重要」**な話',
+	'~~取消。~~です',
+	'| a |\n| - |\n| **重要。**です |',
+	'Hello**🎉 launch**'
 ];
 
+// 強調・斜体・打ち消し線になっている文字。エディタと表示で比べる
+const $formattedInEditor = () =>
+	$getRoot()
+		.getAllTextNodes()
+		.filter((n) => n.getFormat() !== 0)
+		.map((n) => n.getTextContent());
+const formattedInView = (md: string) =>
+	[...renderMarkdown(md).matchAll(/<(strong|em|del)>([^<]*)<\/\1>/g)].map((m) => m[2]);
+
 describe('createMarkdownEditor', () => {
+	it.each([
+		'**重要。**です',
+		'**【注意】**明日',
+		'これは**「重要」**な話',
+		'~~取消。~~です',
+		'*斜体。*です',
+		'Hello**🎉 launch**',
+		'**©︎**2024'
+	])('日本語の句読点の横の強調を、エディタと表示が同じように読む: %s', (md) => {
+		const h = createMarkdownEditor({});
+		h.setMarkdown(md);
+		expect(h.editor.read($formattedInEditor)).toEqual(formattedInView(md));
+	});
+
 	it.each(samples)('未編集なら元の文字列のまま: %s', (md) => {
 		const h = createMarkdownEditor({});
 		h.setMarkdown(md);

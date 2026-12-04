@@ -2,6 +2,8 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmStrikethroughFromMarkdown } from 'mdast-util-gfm-strikethrough';
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
 import { gfmTaskListItemFromMarkdown } from 'mdast-util-gfm-task-list-item';
+import { cjkFriendlyExtension } from 'micromark-extension-cjk-friendly';
+import { gfmStrikethroughCjkFriendly } from 'micromark-extension-cjk-friendly-gfm-strikethrough';
 import { gfmStrikethrough } from 'micromark-extension-gfm-strikethrough';
 import { gfmTable } from 'micromark-extension-gfm-table';
 import { gfmTaskListItem } from 'micromark-extension-gfm-task-list-item';
@@ -116,7 +118,15 @@ export interface RenderOptions {
 
 export function renderMarkdown(src: string, options: RenderOptions = {}): string {
 	const tree: Root = fromMarkdown(src, {
-		extensions: [gfmStrikethrough(), gfmTable(), gfmTaskListItem()],
+		// 「**重要。**です」のように、日本語の句読点やカッコの横の ** や ~~ も書いた人の意図どおり強調・打ち消し線にする。
+		// エディタ（@lexical/mdast）の読み方と揃えている。gfmStrikethroughCjkFriendly は gfmStrikethrough より後に置く
+		extensions: [
+			gfmStrikethrough(),
+			gfmTable(),
+			gfmTaskListItem(),
+			cjkFriendlyExtension(),
+			gfmStrikethroughCjkFriendly()
+		],
 		mdastExtensions: [
 			gfmStrikethroughFromMarkdown(),
 			gfmTableFromMarkdown(),

@@ -1,6 +1,7 @@
 import type { Nodes, Table } from 'mdast';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table';
+import { cjkFriendlyExtension } from 'micromark-extension-cjk-friendly';
 import { gfmTable } from 'micromark-extension-gfm-table';
 
 /** セルの文字（書式は付けずに文字だけ。編集できない表の表示用） */
@@ -16,7 +17,8 @@ function textOf(node: Nodes): string {
  */
 export function renderTable(markdown: string, doc: Document): HTMLElement {
 	const tree = fromMarkdown(markdown, {
-		extensions: [gfmTable()],
+		// 表示（renderMarkdown）と同じく、日本語の句読点の横の ** も強調の記号として読む
+		extensions: [gfmTable(), cjkFriendlyExtension()],
 		mdastExtensions: [gfmTableFromMarkdown()]
 	});
 	const table = tree.children.find((n): n is Table => n.type === 'table');

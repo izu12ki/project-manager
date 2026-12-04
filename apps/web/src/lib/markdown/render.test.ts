@@ -46,6 +46,13 @@ describe('renderMarkdown', () => {
 	});
 
 	it('打ち消し線', () => expect(renderMarkdown('~~x~~')).toContain('<del>x</del>'));
+	it('日本語の句読点やカッコの横の ** と ~~ も強調・打ち消し線にする', () => {
+		expect(renderMarkdown('**重要。**です')).toBe('<p><strong>重要。</strong>です</p>');
+		expect(renderMarkdown('これは**「重要」**な話')).toBe(
+			'<p>これは<strong>「重要」</strong>な話</p>'
+		);
+		expect(renderMarkdown('~~取消。~~です')).toBe('<p><del>取消。</del>です</p>');
+	});
 	it('チェックリスト', () => {
 		const html = renderMarkdown('- [ ] a\n- [x] b');
 		expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled/);

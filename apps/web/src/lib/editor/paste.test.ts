@@ -94,13 +94,13 @@ describe('外からの貼り付け', () => {
 	});
 });
 
-describe('Markdown の表を文字のまま貼り付ける', () => {
+describe('文字のまま貼り付けた Markdown', () => {
 	const table = '| 列1 | 列2 |\n| ---- | ---- |\n| データ1 | データ2 |';
 
-	/** 文字（と HTML）の貼り付けを、ブラウザの貼り付けと同じく PASTE_COMMAND で送る */
-	function pastePlain(text: string, html = '') {
+	/** 文字（と HTML）の貼り付けを、ブラウザの貼り付けと同じく PASTE_COMMAND で送る。base の末尾に貼る */
+	function pastePlain(text: string, html = '', base = '') {
 		const h = createMarkdownEditor({});
-		h.setMarkdown('');
+		h.setMarkdown(base);
 		h.editor.update(() => $getRoot().selectEnd(), { discrete: true });
 		const data = {
 			types: html ? ['text/plain', 'text/html'] : ['text/plain'],
@@ -125,10 +125,35 @@ describe('Markdown の表を文字のまま貼り付ける', () => {
 		expect(hasTable(h)).toBe(true);
 	});
 
-	it('表を含まない文字は今までどおり文字のまま貼る', () => {
-		const h = pastePlain('ただの **文字**');
-		expect(h.getMarkdown()).toBe('ただの \\*\\*文字\\*\\*');
+	it('太字・箇条書きなども Markdown として読む', () => {
+		const md = '## 手順\n\n**重要。**です\n\n- 1 つ目\n- 2 つ目';
+		const h = pastePlain(md);
+		expect(h.getMarkdown()).toBe(md);
+		expect(h.editor.read(() => $getRoot().getTextContent())).not.toContain('*');
 		expect(hasTable(h)).toBe(false);
+	});
+
+	it('1 段落だけなら、貼った場所の段落の中に入れる', () => {
+		const h = pastePlain('**太字**', '', '前');
+		expect(h.getMarkdown()).toBe('前**太字**');
+	});
+
+	it('書式のない HTML（VS Code など）と一緒でも、文字のほうを Markdown として読む', () => {
+		const h = pastePlain(
+			'**太字**',
+			'<meta charset="utf-8"><div style="color: #ccc;"><div><span>**太字**</span></div></div>'
+		);
+		expect(h.getMarkdown()).toBe('**太字**');
+	});
+
+	it('書式のある HTML と一緒なら、HTML のほうを取り込む', () => {
+		const h = pastePlain('**文字**', '<p><i>斜体</i></p>');
+		expect(h.getMarkdown()).toBe('*斜体*');
+	});
+
+	it('コードブロックの中では文字のまま貼る', () => {
+		const h = pastePlain('**a**', '', '```\ncode\n```');
+		expect(h.getMarkdown()).toBe('```\ncode**a**\n```');
 	});
 
 	it('HTML に表があるときは HTML の表を取り込む', () => {

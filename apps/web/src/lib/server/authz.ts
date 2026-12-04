@@ -1,3 +1,4 @@
+import type { HeavyOp, HeavyOpsPolicy } from '#lib/heavy-ops.ts';
 import { AppError } from './errors';
 
 export type Role = 'admin' | 'member' | 'guest' | 'viewer';
@@ -28,23 +29,13 @@ export type Action =
 	| 'notification:read'
 	| 'issue:watch';
 
-/**
- * 1 回で多くを読み書きする操作。Workers の無料プランの 1 日の上限に届きやすいので、使えるロールを管理者が選ぶ
- * （管理 → 設定。services/instance-settings.ts）。
- * api は API キーの発行と、発行済みのキーでの呼び出し（キーは持ち主の権限の範囲で動く）。
- * export は課題一覧の CSV 出力、bulkEdit は課題一覧のまとめて操作
- */
-export type HeavyOp = 'api' | 'export' | 'bulkEdit';
-/** その操作を使える最も低いロール（閲覧者はどの設定でも使えない） */
-export type MinRole = 'admin' | 'member' | 'guest';
-export type HeavyOpsPolicy = Record<HeavyOp, MinRole>;
-
-/** 設定がないときの値。設定を足す前の動作と同じ */
-export const DEFAULT_HEAVY_OPS_POLICY: HeavyOpsPolicy = {
-	api: 'guest',
-	export: 'member',
-	bulkEdit: 'guest'
-};
+// 重い操作の型・既定値は画面でも使うので #lib/heavy-ops.ts に置く
+export {
+	DEFAULT_HEAVY_OPS_POLICY,
+	type HeavyOp,
+	type HeavyOpsPolicy,
+	type MinRole
+} from '#lib/heavy-ops.ts';
 
 const RANK: Record<Role, number> = { viewer: 0, guest: 1, member: 2, admin: 3 };
 

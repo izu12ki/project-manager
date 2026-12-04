@@ -6,10 +6,11 @@ import type { AppContext, BaseContext } from '../context';
 import type { DB } from '../db';
 import { apiKey, instanceSetting, user } from '../db/schema';
 import { AppError } from '../errors';
+import { API_KEY_REFUSED_MESSAGE } from '#lib/heavy-ops.ts';
 import type { Limit } from '../ratelimit';
 import { randomToken, sha256Hex } from '../tokens';
 import { parse } from '../validation';
-import { getHeavyOpsPolicy, toHeavyOpsPolicy } from './instance-settings';
+import { getHeavyOpsPolicy, INSTANCE_SETTING_ID, toHeavyOpsPolicy } from './instance-settings';
 
 /** 人ごとのレート制限（key は `app:api-user:<userId>`）。キーを増やしても回数は増えない */
 export const API_RATE_LIMIT: Limit = { windowMs: 60_000, max: 120 };
@@ -58,17 +59,21 @@ export async function createApiKey(ctx: AppContext, input: unknown): Promise<{ t
 /** 管理者が API を絞っていても、自分のキーの一覧と無効化はできる（閲覧者だけ断る） */
 export async function listApiKeys(ctx: AppContext) {
 	authorize(ctx.actor, 'account:modify');
-	return ctx.db
-		.select({
-			id: apiKey.id,
-			name: apiKey.name,
-			prefix: apiKey.prefix,
-			createdAt: apiKey.createdAt,
-			lastUsedAt: apiKey.lastUsedAt
-		})
-		.from(apiKey)
-		.where(and(eq(apiKey.userId, ctx.actor.id), isNull(apiKey.revokedAt)))
-		.orderBy(desc(apiKey.createdAt), desc(apiKey.id));
+	// 読み取りの batch で送る（アカウント設定では、重い操作の設定と同じ往復にまとまる）
+	const [rows] = await ctx.readBatch([
+		ctx.db
+			.select({
+				id: apiKey.id,
+				name: apiKey.name,
+				prefix: apiKey.prefix,
+				createdAt: apiKey.createdAt,
+				lastUsedAt: apiKey.lastUsedAt
+			})
+			.from(apiKey)
+			.where(and(eq(apiKey.userId, ctx.actor.id), isNull(apiKey.revokedAt)))
+			.orderBy(desc(apiKey.createdAt), desc(apiKey.id))
+	]);
+	return rows;
 }
 
 export async function revokeApiKey(ctx: AppContext, id: string): Promise<void> {
@@ -117,7 +122,7 @@ export async function authenticateApiKey(
 		})
 		.from(apiKey)
 		.innerJoin(user, eq(user.id, apiKey.userId))
-		.leftJoin(instanceSetting, eq(instanceSetting.id, 1))
+		.leftJoin(instanceSetting, eq(instanceSetting.id, INSTANCE_SETTING_ID))
 		.where(
 			and(
 				eq(apiKey.tokenHash, await sha256Hex(token)),
@@ -128,20 +133,10 @@ export async function authenticateApiKey(
 		);
 	if (!row) return null;
 	const actor: Actor = { id: row.userId, name: row.name, email: row.email, role: row.role };
-	const policy = toHeavyOpsPolicy(
-		row.apiMinRole === null
-			? []
-			: [
-					{
-						apiMinRole: row.apiMinRole,
-						exportMinRole: row.exportMinRole ?? '',
-						bulkEditMinRole: row.bulkEditMinRole ?? ''
-					}
-				]
-	);
+	const policy = toHeavyOpsPolicy([row]);
 	// 管理者が API を絞ったロールのキーは、消さずに止める（設定を戻せばまた使える）
 	if (!canHeavy(actor, 'api', policy)) {
-		throw new AppError('forbidden', '管理者が API キーの利用を限っています');
+		throw new AppError('forbidden', API_KEY_REFUSED_MESSAGE);
 	}
 	const now = Date.now();
 	if (!row.lastUsedAt || now - row.lastUsedAt.getTime() >= LAST_USED_INTERVAL_MS) {

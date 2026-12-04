@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '#lib/forms.ts';
 	import FormAlert from '#lib/components/FormAlert.svelte';
-	import type { HeavyOp, MinRole } from '#lib/server/authz.ts';
+	import type { HeavyOp, MinRole } from '#lib/heavy-ops.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 
 	let { data, form } = $props();

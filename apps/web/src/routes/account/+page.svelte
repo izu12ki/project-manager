@@ -7,6 +7,7 @@
 	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import PasswordSubmit from '#lib/components/PasswordSubmit.svelte';
 	import { FONT_SIZES, fontSize } from '#lib/font-size.svelte.ts';
+	import { API_KEY_RESTRICTED_NOTE } from '#lib/heavy-ops.ts';
 	import { formatDate, formatDateTime } from '#lib/labels.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import type { PageProps } from './$types';
@@ -249,10 +250,7 @@
 				</div>
 			{/if}
 			{#if !data.canCreateApiKey}
-				<p class="hint" role="note">
-					管理者が API
-					キーを使えるロールを限っているため、新しいキーは作れません。今あるキーも使えません（無効化はできます）。
-				</p>
+				<p class="hint" role="note">{API_KEY_RESTRICTED_NOTE}。</p>
 			{:else}
 				<form method="POST" action="?/createApiKey" use:enhance class="flex items-end gap-3">
 					<div class="field flex-1">

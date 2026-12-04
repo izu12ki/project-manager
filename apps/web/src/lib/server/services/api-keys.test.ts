@@ -2,9 +2,9 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { DB } from '../db';
 import { apiKey, user } from '../db/schema';
-import { createTestBase, createTestDb, ctxOf, seedUser } from '../test-utils';
+import { createTestBase, createTestDb, ctxOf, roundTrips, seedUser } from '../test-utils';
 import { authenticateApiKey, createApiKey, listApiKeys, revokeApiKey } from './api-keys';
-import { updateHeavyOpsPolicy } from './instance-settings';
+import { getHeavyOpsPolicy, updateHeavyOpsPolicy } from './instance-settings';
 
 let db: DB;
 let base: ReturnType<typeof createTestBase>;
@@ -115,6 +115,15 @@ describe('api keys', () => {
 		const [k] = await listApiKeys(restricted);
 		await revokeApiKey(restricted, k.id);
 		expect(await listApiKeys(restricted)).toHaveLength(0);
+	});
+
+	it('キーの一覧と重い操作の設定は、同時に読めば D1 への 1 往復（アカウント設定の読み込み）', async () => {
+		const member = await seedUser(db, 'member');
+		const ctx = ctxOf(base, member);
+		await createApiKey(ctx, { name: 'CLI' });
+		const before = roundTrips(db);
+		await Promise.all([listApiKeys(ctx), getHeavyOpsPolicy(ctx)]);
+		expect(roundTrips(db) - before).toBe(1);
 	});
 
 	it('閲覧者はキーの一覧も見られない（forbidden）', async () => {

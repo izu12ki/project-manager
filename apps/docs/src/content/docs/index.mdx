@@ -4,20 +4,20 @@ description: 受託開発会社と顧客が課題を共有するセルフホス�
 # 既定の「ページ名 | サイト名」だと「Tact | Tact」になるので、トップだけ書き換える
 head:
   - tag: title
-    content: Tact | 受託開発向けの OSS プロジェクト管理
+    content: Tact | OSS のプロジェクト管理ツール
 template: splash
 hero:
-  title: 受託開発向けの OSS プロジェクト管理
+  title: OSS のプロジェクト管理ツール
   tagline: セルフホスト型のプロジェクト管理ツール。Cloudflare Workers と D1 の無料プランで動きます（MIT ライセンス）。
   image:
     file: ../../assets/logo.svg
     alt: Tact のロゴ
   actions:
-    - text: はじめる
-      link: /guides/requirements/
-      icon: right-arrow
     - text: デモを見る
       link: /guides/demo/
+      icon: right-arrow
+    - text: はじめる
+      link: /guides/requirements/
       icon: open-book
       variant: minimal
     - text: デプロイ手順
@@ -28,11 +28,13 @@ hero:
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-<LinkCard
-	title="デモを見る"
-	description="閲覧専用のアカウントで、実際の画面を見られます。起票やドラッグなど、デモでは試せない操作も紹介しています。"
-	href="/guides/demo/"
-/>
+<div class="demo-card">
+	<LinkCard
+		title="デモを見る"
+		description="閲覧専用のアカウントで、実際の画面を見られます。起票やドラッグなど、デモでは試せない操作も紹介しています。"
+		href="/guides/demo/"
+	/>
+</div>
 
 ![課題一覧からカンバン、タイムラインへ切り替え、タイムラインを週の表示にする様子](/screens/overview.gif)
 
@@ -76,7 +78,7 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 		各自が発行する API キーで、課題の一括起票・一括修正やスケジュールの作成ができます。キーは発行した人の権限の範囲で動きます。AI エージェント用の Skill（Claude Code や Codex などで使える Agent Skills 形式）を同梱しています。
 	</Card>
 	<Card title="メール" icon="email">
-		招待、パスワードリセット、担当の割り当てとメンションの通知をメールで送ります。SMTP2GO、Resend、Cloudflare Email Sending（Workers の無料プランでは、Cloudflare アカウントで確認したアドレスにだけ送れます）のどれかで送信します。メール設定なしでも招待リンクを手渡しできます（[メール送信の設定](/guides/mail/)）。
+		招待、パスワードリセット、担当の割り当てとメンションの通知をメールで送ります。SMTP2GO、Resend、Cloudflare Email Sending のどれかで送信します。メール設定なしでも招待リンクを手渡しできます（[メール送信の設定](/guides/mail/)）。
 	</Card>
 </CardGrid>
 

@@ -5,3 +5,20 @@ h2,
 .link-title {
 	word-break: auto-phrase;
 }
+
+/* トップの「デモを見る」カードを目立たせる（LinkCard の既定の枠線と色を上書き） */
+.demo-card .sl-link-card {
+	border: 2px solid var(--sl-color-accent);
+	background: var(--sl-color-accent-low);
+}
+.demo-card .sl-link-card:hover {
+	background: var(--sl-color-accent-low);
+	border-color: var(--sl-color-accent-high);
+}
+.demo-card .title {
+	font-size: var(--sl-text-xl);
+}
+.demo-card .title,
+.demo-card .icon {
+	color: var(--sl-color-accent-high);
+}

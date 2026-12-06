@@ -27,7 +27,7 @@ pnpm db:migrate:local            # ローカルの D1 にテーブルを作る
 pnpm dev                         # http://localhost:5173
 ```
 
-詳しくはドキュメントの[ローカル開発](https://project-manager-docs.hirano-i.workers.dev/contributing/local-dev/)を参照してください。ドキュメントサイトは `pnpm docs:dev` で起動します。
+詳しくはドキュメントの[ローカル開発](https://tact-docs.hirano-i.workers.dev/contributing/local-dev/)を参照してください。ドキュメントサイトは `pnpm docs:dev` で起動します。
 
 ## 変更の進め方
 
@@ -64,7 +64,7 @@ DB は Cloudflare D1 です。SQL は SQLite と同じですが、次の制約�
 
 ### CPU 時間
 
-Workers の無料プランは 1 リクエストの CPU 時間が 10ms までです。D1 への 1 往復ごとに CPU 時間がかかるので、1 つの画面（load・remote query）の読み取りは 1 回の batch にまとめます（`apps/web/src/lib/server/services/project-access.ts` の先頭を参照）。読み取りは `ctx.readBatch` で送ると、同じリクエストで同時に出たものが 1 往復にまとまります。計測と無料プランでの確認の方法は[ローカル開発のドキュメント](https://project-manager-docs.hirano-i.workers.dev/contributing/local-dev/)を参照してください。
+Workers の無料プランは 1 リクエストの CPU 時間が 10ms までです。D1 への 1 往復ごとに CPU 時間がかかるので、1 つの画面（load・remote query）の読み取りは 1 回の batch にまとめます（`apps/web/src/lib/server/services/project-access.ts` の先頭を参照）。読み取りは `ctx.readBatch` で送ると、同じリクエストで同時に出たものが 1 往復にまとまります。計測と無料プランでの確認の方法は[ローカル開発のドキュメント](https://tact-docs.hirano-i.workers.dev/contributing/local-dev/)を参照してください。
 
 ### ドキュメント
 

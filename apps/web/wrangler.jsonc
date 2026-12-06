@@ -1,6 +1,6 @@
 {
 	"$schema": "./node_modules/wrangler/config-schema.json",
-	"name": "project-manager",
+	"name": "tact",
 	"compatibility_date": "2026-10-09",
 	"compatibility_flags": ["nodejs_compat"],
 	// main と assets.directory は adapter-cloudflare がビルド時に設定する（vite build が .wrangler/deploy/config.json を書き、wrangler dev / deploy はそれを読む）

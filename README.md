@@ -13,19 +13,19 @@
 - REST API と AI エージェント用の Skill
 - プロジェクトごとの Webhook（課題の起票・更新・コメント・削除を JSON で送る。署名付き）
 
-**利用には Cloudflare アカウントが必要です。Workers の無料プランで動きます。** 手順は[ドキュメント](https://project-manager-docs.hirano-i.workers.dev)（ソースは `apps/docs`）を参照してください。
+**利用には Cloudflare アカウントが必要です。Workers の無料プランで動きます。** 手順は[ドキュメント](https://tact-docs.hirano-i.workers.dev)（ソースは `apps/docs`）を参照してください。
 
 ![課題一覧からカンバン、タイムラインへ切り替え、タイムラインを週の表示にする様子](apps/docs/public/screens/overview.gif)
 
 ## デモ
 
-[https://project-manager.hirano-i.workers.dev](https://project-manager.hirano-i.workers.dev) で実際の画面を見られます。プロジェクト、メンバー、課題はすべて架空のものです。
+[https://tact.hirano-i.workers.dev](https://tact.hirano-i.workers.dev) で実際の画面を見られます。プロジェクト、メンバー、課題はすべて架空のものです。
 
 - メールアドレス: `demo@example.com`
 - パスワード: `pm-demo-2026`
 
 > [!NOTE]
-> デモのアカウントは閲覧専用（閲覧者ロール）です。課題の起票・編集、ステータスの変更、コメントとリアクション、ファイルの添付、カンバンやタイムラインのドラッグはできません。これらの操作は、下の画面イメージを参照してください（説明は[ドキュメントのデモのページ](https://project-manager-docs.hirano-i.workers.dev/guides/demo/)にあります）。
+> デモのアカウントは閲覧専用（閲覧者ロール）です。課題の起票・編集、ステータスの変更、コメントとリアクション、ファイルの添付、カンバンやタイムラインのドラッグはできません。これらの操作は、下の画面イメージを参照してください（説明は[ドキュメントのデモのページ](https://tact-docs.hirano-i.workers.dev/guides/demo/)にあります）。
 
 <details>
 <summary>デモでは試せない操作の画面イメージ</summary>

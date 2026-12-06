@@ -2,7 +2,7 @@
 
 ## 修正の対象
 
-修正は最新のリリース（[GitHub Releases](https://github.com/izu12ki/tact/releases) の最も新しい `web@x.y.z`）にだけ入れます。古いリリースへのバックポートはしません。セルフホストしている場合は、[アップデート手順](https://project-manager-docs.hirano-i.workers.dev/guides/update/)に沿って最新のリリースへ更新してください。
+修正は最新のリリース（[GitHub Releases](https://github.com/izu12ki/tact/releases) の最も新しい `web@x.y.z`）にだけ入れます。古いリリースへのバックポートはしません。セルフホストしている場合は、[アップデート手順](https://tact-docs.hirano-i.workers.dev/guides/update/)に沿って最新のリリースへ更新してください。
 
 修正を含むリリースは、リリースノートと [Security Advisories](https://github.com/izu12ki/tact/security/advisories) で知らせます。リポジトリの Watch を「Custom」にして「Releases」と「Security alerts」を選ぶと、通知を受け取れます。
 
@@ -48,4 +48,4 @@ GitHub の非公開の報告機能を使ってください。
 
 ## 検証するときのお願い
 
-脆弱性は、ご自身でデプロイした環境か、ローカルの開発環境（[ローカル開発](https://project-manager-docs.hirano-i.workers.dev/contributing/local-dev/)）で確かめてください。他人が運用している環境への攻撃、大量のリクエストやアカウント作成、他人のデータの閲覧・変更はしないでください。
+脆弱性は、ご自身でデプロイした環境か、ローカルの開発環境（[ローカル開発](https://tact-docs.hirano-i.workers.dev/contributing/local-dev/)）で確かめてください。他人が運用している環境への攻撃、大量のリクエストやアカウント作成、他人のデータの閲覧・変更はしないでください。

@@ -97,7 +97,7 @@ describe('slack.send', () => {
 		const body = JSON.parse(String(calls[0].init?.body));
 		expect(body).toMatchObject({
 			channel: 'U123',
-			text: 'プロジェクト管理の通知をここで受け取ります。'
+			text: 'Tact の通知をここで受け取ります。'
 		});
 	});
 });

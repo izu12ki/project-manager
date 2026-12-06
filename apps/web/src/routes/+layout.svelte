@@ -145,7 +145,7 @@
 		<div class="auth-theme"><ThemeToggle /></div>
 		<main class="auth-inner">
 			<div class="auth-brand">
-				<span class="auth-logo"><FolderKanban size={16} /></span>プロジェクト管理
+				<span class="auth-logo"><FolderKanban size={16} /></span>Tact
 			</div>
 			{@render children()}
 		</main>

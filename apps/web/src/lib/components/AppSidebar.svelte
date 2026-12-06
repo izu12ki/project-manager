@@ -79,7 +79,7 @@
 		<a href="/" class="brand">
 			<span class="brand-icon"><FolderKanban size={16} /></span>
 			<span class="stack">
-				<span style="font-weight: 600">プロジェクト管理</span>
+				<span style="font-weight: 600">Tact</span>
 				<span class="sub">ワークスペース</span>
 			</span>
 		</a>

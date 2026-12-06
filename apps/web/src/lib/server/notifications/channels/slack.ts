@@ -64,5 +64,5 @@ export const slack: UserChannelProvider = {
 	},
 	send: (cfg, externalId, m) => post(cfg, externalId, buildSlackDm(m)),
 	sendWelcome: (cfg, externalId) =>
-		post(cfg, externalId, { text: 'プロジェクト管理の通知をここで受け取ります。' })
+		post(cfg, externalId, { text: 'Tact の通知をここで受け取ります。' })
 };

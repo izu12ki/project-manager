@@ -1,11 +1,13 @@
 ---
 name: project-manager
 description: Project Manager の REST API で、課題の一括起票、スケジュール（ガントチャート）の作成、既存課題の一括修正を行う。ユーザーが「課題をまとめて登録して」「このスケジュールをプロジェクトに入れて」「期限や担当をまとめて直して」と頼んだときに使う。
+license: MIT
+compatibility: curl と、Project Manager の URL へのネットワーク接続が必要。環境変数 PM_API_URL と PM_API_KEY を使う。
 ---
 
 # Project Manager の課題を API で操作する
 
-課題の一括起票、スケジュール作成、一括修正を、Project Manager の REST API（`/api/v1`）で行う。課題のコメントの取得と投稿もできる。エンドポイントと項目の詳細は同じディレクトリの `reference.md` を読む。
+課題の一括起票、スケジュール作成、一括修正を、Project Manager の REST API（`/api/v1`）で行う。課題のコメントの取得と投稿もできる。エンドポイントと項目の詳細は [reference.md](reference.md) を読む。
 
 ## 事前準備
 
@@ -19,7 +21,7 @@ export PM_API_URL="https://..."
 export PM_API_KEY="pm_..."
 ```
 
-API キーを会話やファイルに書き出さない。curl は常に次の形で呼ぶ。
+API キーを会話やファイルに書き出さない。curl は常に次の形で呼ぶ。サンドボックスなどで外部に接続できないときは、ネットワークへの接続の許可をユーザーに求める。
 
 ```bash
 curl -sS "$PM_API_URL/api/v1/me" -H "Authorization: Bearer $PM_API_KEY"

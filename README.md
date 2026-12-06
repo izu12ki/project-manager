@@ -10,7 +10,7 @@
 - コメントへの絵文字リアクション（カスタム絵文字も登録できる）
 - 担当の割り当て・ステータスの変更・コメント・メンションの通知（アプリ内と Slack の DM。担当の割り当てとメンションはメールでも）
 - 顧客をゲストとして招待し、参加プロジェクトだけを見せる。見せるだけの相手は閲覧者として招待できる（起票・編集・コメント不可）
-- REST API と Claude Code 用の Skill
+- REST API と AI エージェント用の Skill
 - プロジェクトごとの Webhook（課題の起票・更新・コメント・削除を JSON で送る。署名付き）
 
 **利用には Cloudflare アカウントが必要です。Workers の無料プランで動きます。** 手順は[ドキュメント](https://project-manager-docs.hirano-i.workers.dev)（ソースは `apps/docs`）を参照してください。
@@ -72,14 +72,16 @@ Issue や Pull Request の送り方は [CONTRIBUTING.md](CONTRIBUTING.md) を参
 
 ## 外部 API と AI エージェント
 
-REST API（`/api/v1`）で、課題の一括起票やスケジュール作成、一括修正、コメントの取得と投稿ができます。Claude Code 用の Skill も同梱しています。エンドポイントと項目は [`skills/project-manager/reference.md`](skills/project-manager/reference.md) を参照してください。
+REST API（`/api/v1`）で、課題の一括起票やスケジュール作成、一括修正、コメントの取得と投稿ができます。AI エージェント用の Skill も同梱しています。[Agent Skills](https://agentskills.io) の形式なので、Claude Code、Codex、Cursor、Gemini CLI、GitHub Copilot など、この形式に対応したエージェントで使えます。エンドポイントと項目は [`skills/project-manager/reference.md`](skills/project-manager/reference.md) を参照してください。
 
 1. API キーを発行します。アカウント設定の「API キー」カードで作成します（閲覧者以外の誰でも作れます。キーは作成した人の権限の範囲で動きます）。平文は発行直後に一度しか表示されません。
-2. Skill を導入します。
+2. Skill を導入します。導入先のエージェントは対話で選びます（`-a codex` のように指定もできます）。
 
    ```bash
-   cp -r skills/project-manager ~/.claude/skills/
+   npx skills add izu12ki/project-manager -g
    ```
+
+   手で入れる場合は、`skills/project-manager` をエージェントの Skill ディレクトリにコピーします（Claude Code は `~/.claude/skills/`、Codex は `~/.agents/skills/`）。
 
 3. 環境変数を設定します。
 
@@ -88,7 +90,7 @@ REST API（`/api/v1`）で、課題の一括起票やスケジュール作成、
    export PM_API_KEY="pm_..."
    ```
 
-Claude Code で「このスケジュールをプロジェクトに登録して」のように頼むと、Skill が一覧の確認を取ったうえで一括起票します。
+エージェントに「このスケジュールをプロジェクトに登録して」のように頼むと、Skill が一覧の確認を取ったうえで一括起票します。Skill に対応していないエージェントでは、`skills/project-manager/SKILL.md` を読んでから作業するよう頼みます。
 
 ## ライセンス
 

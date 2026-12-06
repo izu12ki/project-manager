@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/izu12ki/tact/security/advisories/new
     about: 脆弱性は公開の Issue にせず、こちらから非公開で報告してください
   - name: ドキュメント
-    url: https://project-manager-docs.hirano-i.workers.dev
+    url: https://tact-docs.hirano-i.workers.dev
     about: デプロイ・アップデート・設定の手順

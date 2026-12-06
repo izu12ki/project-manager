@@ -1,6 +1,6 @@
 # Tact
 
-受託開発会社と顧客（ゲスト）が課題を共有するための、セルフホスト型プロジェクト管理ツールです。Cloudflare Workers と D1 で動きます。
+受託開発会社と顧客（ゲスト）が課題を共有するセルフホスト型のプロジェクト管理ツールです。Cloudflare Workers と D1 で動きます。
 
 - 課題管理（番号・ステータス・種別・優先度・複数の担当者・開始日と期限・予定と実績の時間・カテゴリー・マイルストーン・1 階層のサブタスク・カスタム属性）、絞り込み（複数選択・登録者・期限日）と編集履歴
 - 課題一覧のまとめて操作（条件に一致する 500 件までのステータス・担当者・マイルストーンなどをまとめて変え、同じコメントを付ける）
@@ -13,19 +13,19 @@
 - REST API と AI エージェント用の Skill
 - プロジェクトごとの Webhook（課題の起票・更新・コメント・削除を JSON で送る。署名付き）
 
-**利用には Cloudflare アカウントが必要です。Workers の無料プランで動きます。** 手順は[ドキュメント](https://project-manager-docs.hirano-i.workers.dev)（ソースは `apps/docs`）を参照してください。
+**利用には Cloudflare アカウントが必要です。Workers の無料プランで動きます。** 手順は[ドキュメント](https://tact-docs.hirano-i.workers.dev)（ソースは `apps/docs`）を参照してください。
 
 ![課題一覧からカンバン、タイムラインへ切り替え、タイムラインを週の表示にする様子](apps/docs/public/screens/overview.gif)
 
 ## デモ
 
-[https://project-manager.hirano-i.workers.dev](https://project-manager.hirano-i.workers.dev) で実際の画面を見られます。プロジェクト、メンバー、課題はすべて架空のものです。
+[https://tact.hirano-i.workers.dev](https://tact.hirano-i.workers.dev) で実際の画面を見られます。プロジェクト、メンバー、課題はすべて架空のものです。
 
 - メールアドレス: `demo@example.com`
 - パスワード: `pm-demo-2026`
 
 > [!NOTE]
-> デモのアカウントは閲覧専用（閲覧者ロール）です。課題の起票・編集、ステータスの変更、コメントとリアクション、ファイルの添付、カンバンやタイムラインのドラッグはできません。これらの操作は、下の画面イメージを参照してください（説明は[ドキュメントのデモのページ](https://project-manager-docs.hirano-i.workers.dev/guides/demo/)にあります）。
+> デモのアカウントは閲覧専用（閲覧者ロール）です。課題の起票・編集、ステータスの変更、コメントとリアクション、ファイルの添付、カンバンやタイムラインのドラッグはできません。これらの操作は、下の画面イメージを参照してください（説明は[ドキュメントのデモのページ](https://tact-docs.hirano-i.workers.dev/guides/demo/)にあります）。
 
 <details>
 <summary>デモでは試せない操作の画面イメージ</summary>

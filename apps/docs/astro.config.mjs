@@ -3,11 +3,11 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 export default defineConfig({
-	site: 'https://project-manager-docs.hirano-i.workers.dev',
+	site: 'https://tact-docs.hirano-i.workers.dev',
 	integrations: [
 		starlight({
 			title: 'Tact',
-			description: '受託開発会社と顧客が課題を共有する、セルフホスト型のプロジェクト管理ツール',
+			description: '受託開発会社と顧客が課題を共有するセルフホスト型のプロジェクト管理ツール',
 			logo: { src: './src/assets/logo.svg' },
 			lastUpdated: true,
 			customCss: ['./src/styles/custom.css'],

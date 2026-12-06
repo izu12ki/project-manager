@@ -4,9 +4,10 @@
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { ChevronRight, FolderKanban, PanelLeft } from '@lucide/svelte';
+	import { ChevronRight, PanelLeft } from '@lucide/svelte';
 	import AppSidebar from '#lib/components/AppSidebar.svelte';
 	import NavProgress from '#lib/components/NavProgress.svelte';
+	import TactLogo from '#lib/components/TactLogo.svelte';
 	import ThemeToggle from '#lib/components/ThemeToggle.svelte';
 	import ImageLightbox from '#lib/components/ImageLightbox.svelte';
 	import Toaster from '#lib/components/Toaster.svelte';
@@ -145,7 +146,7 @@
 		<div class="auth-theme"><ThemeToggle /></div>
 		<main class="auth-inner">
 			<div class="auth-brand">
-				<span class="auth-logo"><FolderKanban size={16} /></span>Tact
+				<span class="auth-logo"><TactLogo size={28} /></span>Tact
 			</div>
 			{@render children()}
 		</main>
@@ -249,13 +250,7 @@
 		font-size: 0.9375rem;
 	}
 	.auth-logo {
-		width: 28px;
-		height: 28px;
-		border-radius: 7px;
-		background: var(--primary);
-		color: var(--primary-foreground);
-		display: grid;
-		place-items: center;
+		flex-shrink: 0;
 	}
 	/* 認証画面のカード（各ページの .auth-card） */
 	.auth-inner :global(.auth-card) {

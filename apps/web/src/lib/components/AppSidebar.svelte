@@ -6,7 +6,6 @@
 		ChevronsUpDown,
 		CircleUser,
 		Eye,
-		FolderKanban,
 		LayoutGrid,
 		ListTodo,
 		LogOut,
@@ -17,6 +16,7 @@
 	import { ROLE_LABEL, colorFor } from '#lib/labels.ts';
 	import { getUnreadCount } from '#lib/notifications.remote.ts';
 	import ProjectIcon from './ProjectIcon.svelte';
+	import TactLogo from './TactLogo.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
 
 	let {
@@ -77,7 +77,7 @@
 <aside class="sidebar" data-sb data-mobile-open={mobileOpen || undefined} {inert}>
 	<div style="padding: 8px">
 		<a href="/" class="brand">
-			<span class="brand-icon"><FolderKanban size={16} /></span>
+			<span class="brand-icon"><TactLogo size={32} /></span>
 			<span class="stack">
 				<span style="font-weight: 600">Tact</span>
 				<span class="sub">ワークスペース</span>
@@ -259,14 +259,7 @@
 		background: var(--sidebar-accent);
 	}
 	.brand-icon {
-		width: 32px;
-		height: 32px;
 		flex-shrink: 0;
-		border-radius: var(--radius-sm);
-		background: var(--primary);
-		color: var(--primary-foreground);
-		display: grid;
-		place-items: center;
 	}
 	.nav {
 		flex: 1;

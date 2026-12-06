@@ -1,10 +1,6 @@
 export function invitationMail(p: { url: string; inviterName: string; projectNames: string[] }) {
-	const where = p.projectNames.length
-		? p.projectNames.map((n) => `「${n}」`).join('')
-		: 'Project Manager';
-	const whereEn = p.projectNames.length
-		? p.projectNames.map((n) => `"${n}"`).join(', ')
-		: 'Project Manager';
+	const where = p.projectNames.length ? p.projectNames.map((n) => `「${n}」`).join('') : 'Tact';
+	const whereEn = p.projectNames.length ? p.projectNames.map((n) => `"${n}"`).join(', ') : 'Tact';
 	return {
 		subject: `${where}に招待されました / You are invited to ${whereEn}`,
 		text: [

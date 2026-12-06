@@ -2,9 +2,9 @@
 
 ## 修正の対象
 
-修正は最新のリリース（[GitHub Releases](https://github.com/izu12ki/project-manager/releases) の最も新しい `web@x.y.z`）にだけ入れます。古いリリースへのバックポートはしません。セルフホストしている場合は、[アップデート手順](https://project-manager-docs.hirano-i.workers.dev/guides/update/)に沿って最新のリリースへ更新してください。
+修正は最新のリリース（[GitHub Releases](https://github.com/izu12ki/tact/releases) の最も新しい `web@x.y.z`）にだけ入れます。古いリリースへのバックポートはしません。セルフホストしている場合は、[アップデート手順](https://project-manager-docs.hirano-i.workers.dev/guides/update/)に沿って最新のリリースへ更新してください。
 
-修正を含むリリースは、リリースノートと [Security Advisories](https://github.com/izu12ki/project-manager/security/advisories) で知らせます。リポジトリの Watch を「Custom」にして「Releases」と「Security alerts」を選ぶと、通知を受け取れます。
+修正を含むリリースは、リリースノートと [Security Advisories](https://github.com/izu12ki/tact/security/advisories) で知らせます。リポジトリの Watch を「Custom」にして「Releases」と「Security alerts」を選ぶと、通知を受け取れます。
 
 ## 脆弱性の報告
 
@@ -12,8 +12,8 @@
 
 GitHub の非公開の報告機能を使ってください。
 
-1. リポジトリの [Security タブ](https://github.com/izu12ki/project-manager/security) を開く
-2. 「Report a vulnerability」を押す（[直接開く](https://github.com/izu12ki/project-manager/security/advisories/new)）
+1. リポジトリの [Security タブ](https://github.com/izu12ki/tact/security) を開く
+2. 「Report a vulnerability」を押す（[直接開く](https://github.com/izu12ki/tact/security/advisories/new)）
 3. 次の内容を書いて送る
 
 - 影響を受けるバージョン（リリースタグかコミット）

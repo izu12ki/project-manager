@@ -1,19 +1,19 @@
 ---
-name: project-manager
-description: Project Manager の REST API で、課題の一括起票、スケジュール（ガントチャート）の作成、既存課題の一括修正を行う。ユーザーが「課題をまとめて登録して」「このスケジュールをプロジェクトに入れて」「期限や担当をまとめて直して」と頼んだときに使う。
+name: tact
+description: Tact（受託開発会社と顧客が課題を共有するプロジェクト管理ツール）の REST API で、課題の一括起票、スケジュール（ガントチャート）の作成、既存課題の一括修正を行う。ユーザーが「課題をまとめて登録して」「このスケジュールをプロジェクトに入れて」「期限や担当をまとめて直して」と頼んだときに使う。
 license: MIT
-compatibility: curl と、Project Manager の URL へのネットワーク接続が必要。環境変数 PM_API_URL と PM_API_KEY を使う。
+compatibility: curl と、Tact の URL へのネットワーク接続が必要。環境変数 PM_API_URL と PM_API_KEY を使う。
 ---
 
-# Project Manager の課題を API で操作する
+# Tact の課題を API で操作する
 
-課題の一括起票、スケジュール作成、一括修正を、Project Manager の REST API（`/api/v1`）で行う。課題のコメントの取得と投稿もできる。エンドポイントと項目の詳細は [reference.md](reference.md) を読む。
+課題の一括起票、スケジュール作成、一括修正を、Tact の REST API（`/api/v1`）で行う。課題のコメントの取得と投稿もできる。エンドポイントと項目の詳細は [reference.md](reference.md) を読む。
 
 ## 事前準備
 
 環境変数を使う。どちらも未設定なら、次を案内して作業を止める。
 
-- `PM_API_URL`: Project Manager の URL（末尾の `/` なし）
+- `PM_API_URL`: Tact の URL（末尾の `/` なし）
 - `PM_API_KEY`: API キー（`pm_` で始まる）。各自がアカウント設定の「API キー」カードで発行する（閲覧者は発行できない）。キーは発行した人の権限の範囲で動く。平文は発行直後に一度しか表示されない。
 
 ```bash

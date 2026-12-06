@@ -86,7 +86,7 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<title>Project Manager</title>
+	<title>Tact</title>
 </svelte:head>
 
 <Toaster />

@@ -32,7 +32,7 @@
 	}
 </script>
 
-<svelte:head><title>通知 | Project Manager</title></svelte:head>
+<svelte:head><title>通知 | Tact</title></svelte:head>
 
 <section class="grid w-full max-w-[800px] gap-4">
 	<div class="flex items-center justify-between gap-4">

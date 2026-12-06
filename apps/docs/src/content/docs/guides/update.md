@@ -3,7 +3,7 @@ title: アップデート
 description: 新しいバージョンへ更新する手順
 ---
 
-新しいバージョンは [GitHub Releases](https://github.com/izu12ki/project-manager/releases) で公開しています。更新する前にリリースノートを読み、DB マイグレーションや新しいリソースの作成など、必要な作業がないか確認してください。
+新しいバージョンは [GitHub Releases](https://github.com/izu12ki/tact/releases) で公開しています。更新する前にリリースノートを読み、DB マイグレーションや新しいリソースの作成など、必要な作業がないか確認してください。
 
 最新のリリースタグを取得し、マイグレーションを実行してからデプロイします。
 

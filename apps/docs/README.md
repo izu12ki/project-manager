@@ -1,4 +1,4 @@
-# Project Manager ドキュメントサイト
+# Tact ドキュメントサイト
 
 Astro Starlight で作った利用者・開発者向けドキュメント（日本語）。Cloudflare Workers の静的アセットとして公開します。
 

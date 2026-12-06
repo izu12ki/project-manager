@@ -40,7 +40,7 @@ description: 課題の動きを外部の URL に JSON で送る
 
 ## 送る内容
 
-`POST` で、本文は JSON（`Content-Type: application/json; charset=utf-8`）です。課題（`issue`）は REST API の課題の取得（`GET /api/v1/projects/{key}/issues/{number}`）と同じ形です。項目の意味は [`skills/project-manager/reference.md`](https://github.com/izu12ki/project-manager/blob/main/skills/project-manager/reference.md) を見てください。
+`POST` で、本文は JSON（`Content-Type: application/json; charset=utf-8`）です。課題（`issue`）は REST API の課題の取得（`GET /api/v1/projects/{key}/issues/{number}`）と同じ形です。項目の意味は [`skills/tact/reference.md`](https://github.com/izu12ki/tact/blob/main/skills/tact/reference.md) を見てください。
 
 課題の更新（`issue_updated`）の例:
 

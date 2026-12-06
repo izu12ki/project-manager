@@ -12,8 +12,8 @@ import { Steps } from '@astrojs/starlight/components';
 1. ソースを取得してツールを入れる
 
    ```bash
-   git clone <このリポジトリの URL> project-manager
-   cd project-manager
+   git clone <このリポジトリの URL> tact
+   cd tact
    git checkout "$(git tag --list 'web@*' --sort=-version:refname | head -n 1)"  # 最新のリリース
    mise install
    pnpm install

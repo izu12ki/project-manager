@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        報告ありがとうございます。**脆弱性は、この Issue ではなく [SECURITY.md](https://github.com/izu12ki/project-manager/blob/main/SECURITY.md) の手順で非公開で報告してください。**
+        報告ありがとうございます。**脆弱性は、この Issue ではなく [SECURITY.md](https://github.com/izu12ki/tact/blob/main/SECURITY.md) の手順で非公開で報告してください。**
 
         ログやスクリーンショットに、API キー・シークレット・メールアドレスなどの個人情報が含まれていないか確かめてから送ってください。
   - type: textarea

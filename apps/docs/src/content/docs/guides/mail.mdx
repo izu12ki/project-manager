@@ -33,7 +33,7 @@ Workers の無料プランでも、利用者が数人で、全員のメールア
 
    ```bash
    cd apps/web
-   pnpm exec wrangler secret put MAIL_FROM       # 例: Project Manager <noreply@example.com>（手順 2 のドメインのアドレス）
+   pnpm exec wrangler secret put MAIL_FROM       # 例: Tact <noreply@example.com>（手順 2 のドメインのアドレス）
    pnpm exec wrangler secret put MAIL_PROVIDER   # cloudflare（必ず最後に登録する）
    ```
 
@@ -73,7 +73,7 @@ Workers の無料プランでは、Cloudflare アカウントの「Destination a
    ```bash
    cd apps/web
    pnpm exec wrangler secret put MAIL_API_KEY
-   pnpm exec wrangler secret put MAIL_FROM       # 例: Project Manager <noreply@example.com>
+   pnpm exec wrangler secret put MAIL_FROM       # 例: Tact <noreply@example.com>
    pnpm exec wrangler secret put MAIL_PROVIDER   # smtp2go または resend（必ず最後に登録する）
    ```
 

@@ -152,8 +152,8 @@ describe('isReservedAddress', () => {
 
 describe('parseFrom', () => {
 	it('"名前 <addr>" は名前とアドレスに分け、アドレスだけならそのまま', () => {
-		expect(parseFrom('Project Manager <noreply@example.com>')).toEqual({
-			name: 'Project Manager',
+		expect(parseFrom('Tact <noreply@example.com>')).toEqual({
+			name: 'Tact',
 			email: 'noreply@example.com'
 		});
 		expect(parseFrom('"PM" <a@x.com>')).toEqual({ name: 'PM', email: 'a@x.com' });

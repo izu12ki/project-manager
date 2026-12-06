@@ -110,7 +110,7 @@ describe('invitations', () => {
 			role: 'admin',
 			projectIds: []
 		});
-		expect(base.sent[0].subject).toContain('Project Manager');
+		expect(base.sent[0].subject).toContain('Tact');
 		await acceptInvitation(base, { token: tokenOf(url), name: 'A2', passwordKey: KEY });
 		const [u] = await db.select().from(user).where(eq(user.email, 'a2@example.com'));
 		expect(

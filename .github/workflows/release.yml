@@ -91,7 +91,7 @@ jobs:
     # 手動実行では publish が skipped になるので !cancelled() で評価させる。フォークでは動かさない
     if: >-
       !cancelled() &&
-      github.repository == 'izu12ki/project-manager' &&
+      github.repository == 'izu12ki/tact' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
         (needs.publish.result == 'success' && needs.publish.outputs.published == 'true'))

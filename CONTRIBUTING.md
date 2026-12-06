@@ -4,7 +4,7 @@
 
 ## Issue
 
-- 不具合の報告と機能の提案は、[Issue のテンプレート](https://github.com/izu12ki/project-manager/issues/new/choose)から作ってください。
+- 不具合の報告と機能の提案は、[Issue のテンプレート](https://github.com/izu12ki/tact/issues/new/choose)から作ってください。
 - 同じ内容の Issue がないか、先に検索してください。
 - **脆弱性は Issue にしないでください。** [SECURITY.md](SECURITY.md) の手順で非公開で報告してください。
 
@@ -71,7 +71,7 @@ Workers の無料プランは 1 リクエストの CPU 時間が 10ms までで�
 利用者から見える変更は、同じ Pull Request でドキュメントも直します。
 
 - 手順・設定・画面の説明: `apps/docs/src/content/docs/`
-- REST API: `skills/project-manager/reference.md`（必要なら `SKILL.md` も）
+- REST API: `skills/tact/reference.md`（必要なら `SKILL.md` も）
 
 ### Changeset
 

@@ -6,7 +6,7 @@ export default defineConfig({
 	site: 'https://project-manager-docs.hirano-i.workers.dev',
 	integrations: [
 		starlight({
-			title: 'Project Manager',
+			title: 'Tact',
 			description: '受託開発会社と顧客が課題を共有する、セルフホスト型のプロジェクト管理ツール',
 			logo: { src: './src/assets/logo.svg' },
 			lastUpdated: true,

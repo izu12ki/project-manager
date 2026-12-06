@@ -1,4 +1,4 @@
-# Project Manager
+# Tact
 
 受託開発会社と顧客（ゲスト）が課題を共有するための、セルフホスト型プロジェクト管理ツールです。Cloudflare Workers と D1 で動きます。
 
@@ -72,16 +72,16 @@ Issue や Pull Request の送り方は [CONTRIBUTING.md](CONTRIBUTING.md) を参
 
 ## 外部 API と AI エージェント
 
-REST API（`/api/v1`）で、課題の一括起票やスケジュール作成、一括修正、コメントの取得と投稿ができます。AI エージェント用の Skill も同梱しています。[Agent Skills](https://agentskills.io) の形式なので、Claude Code、Codex、Cursor、Gemini CLI、GitHub Copilot など、この形式に対応したエージェントで使えます。エンドポイントと項目は [`skills/project-manager/reference.md`](skills/project-manager/reference.md) を参照してください。
+REST API（`/api/v1`）で、課題の一括起票やスケジュール作成、一括修正、コメントの取得と投稿ができます。AI エージェント用の Skill も同梱しています。[Agent Skills](https://agentskills.io) の形式なので、Claude Code、Codex、Cursor、Gemini CLI、GitHub Copilot など、この形式に対応したエージェントで使えます。エンドポイントと項目は [`skills/tact/reference.md`](skills/tact/reference.md) を参照してください。
 
 1. API キーを発行します。アカウント設定の「API キー」カードで作成します（閲覧者以外の誰でも作れます。キーは作成した人の権限の範囲で動きます）。平文は発行直後に一度しか表示されません。
 2. Skill を導入します。導入先のエージェントは対話で選びます（`-a codex` のように指定もできます）。
 
    ```bash
-   npx skills add izu12ki/project-manager -g
+   npx skills add izu12ki/tact -g
    ```
 
-   手で入れる場合は、`skills/project-manager` をエージェントの Skill ディレクトリにコピーします（Claude Code は `~/.claude/skills/`、Codex は `~/.agents/skills/`）。
+   手で入れる場合は、`skills/tact` をエージェントの Skill ディレクトリにコピーします（Claude Code は `~/.claude/skills/`、Codex は `~/.agents/skills/`）。
 
 3. 環境変数を設定します。
 
@@ -90,7 +90,7 @@ REST API（`/api/v1`）で、課題の一括起票やスケジュール作成、
    export PM_API_KEY="pm_..."
    ```
 
-エージェントに「このスケジュールをプロジェクトに登録して」のように頼むと、Skill が一覧の確認を取ったうえで一括起票します。Skill に対応していないエージェントでは、`skills/project-manager/SKILL.md` を読んでから作業するよう頼みます。
+エージェントに「このスケジュールをプロジェクトに登録して」のように頼むと、Skill が一覧の確認を取ったうえで一括起票します。Skill に対応していないエージェントでは、`skills/tact/SKILL.md` を読んでから作業するよう頼みます。
 
 ## ライセンス
 

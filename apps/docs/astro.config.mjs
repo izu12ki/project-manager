@@ -7,7 +7,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Tact',
-			description: '受託開発会社と顧客が課題を共有する、セルフホスト型のプロジェクト管理ツール',
+			description: '受託開発会社と顧客が課題を共有するセルフホスト型のプロジェクト管理ツール',
 			logo: { src: './src/assets/logo.svg' },
 			lastUpdated: true,
 			customCss: ['./src/styles/custom.css'],

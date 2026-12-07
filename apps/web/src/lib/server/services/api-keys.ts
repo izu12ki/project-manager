@@ -1,7 +1,7 @@
 import { and, count, desc, eq, isNull, ne } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
-import { authorize, authorizeHeavy, canHeavy, type Actor } from '../authz';
+import { authorize, authorizeHeavy, authorizeHeavyRole, canHeavy, type Actor } from '../authz';
 import type { AppContext, BaseContext } from '../context';
 import type { DB } from '../db';
 import { apiKey, instanceSetting, user } from '../db/schema';
@@ -33,6 +33,8 @@ const CreateInput = v.object({
 });
 
 export async function createApiKey(ctx: AppContext, input: unknown): Promise<{ token: string }> {
+	// 閲覧者は設定を読む前に断る
+	authorizeHeavyRole(ctx.actor, 'api');
 	authorizeHeavy(ctx.actor, 'api', await getHeavyOpsPolicy(ctx));
 	const data = parse(CreateInput, input);
 	const [{ active }] = await ctx.db

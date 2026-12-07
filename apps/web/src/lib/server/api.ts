@@ -10,7 +10,8 @@ const STATUS: Record<ErrorCode, number> = {
 	forbidden: 403,
 	not_found: 404,
 	conflict: 409,
-	rate_limited: 429
+	rate_limited: 429,
+	restricted: 403
 };
 
 /** AppError を共通のエラー形式に変換する。それ以外は内部情報を出さず 500 にする */

@@ -8,7 +8,7 @@ import { inList, insertChunks } from '../db/limits';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
-import { authorize, authorizeHeavy } from '../authz';
+import { authorize, authorizeHeavy, authorizeHeavyRole } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { comment, issue, issueChange, project } from '../db/schema';
@@ -338,6 +338,8 @@ export async function bulkEditIssues(
 	key: string,
 	input: unknown
 ): Promise<BulkEditResult> {
+	// 閲覧者は設定によらず使えないので、課題と設定を読む前に断る
+	authorizeHeavyRole(ctx.actor, 'bulkEdit');
 	const { opId, numbers, changes, comment: text } = parse(BulkEditInput, input);
 	const body = text || undefined;
 	const rawStatus = (changes as { status?: unknown } | null)?.status;

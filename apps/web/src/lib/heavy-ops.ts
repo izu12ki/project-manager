@@ -23,4 +23,7 @@ export const API_KEY_REFUSED_MESSAGE = '管理者が API キーの利用を限�
 
 /** API が絞られた人のアカウント設定に出す説明（キーの作成を断ったときも同じ文言） */
 export const API_KEY_RESTRICTED_NOTE =
-	'管理者が API キーを使えるロールを限っているため、新しいキーは作れません。今あるキーも使えません（無効化はできます）';
+	'管理者が API キーを使えるロールを限っているため、新しいキーは作れません';
+
+/** API が絞られた人に、発行済みのキーがあるときだけ続けて出す説明 */
+export const API_KEY_RESTRICTED_EXISTING_NOTE = '今あるキーも使えません（無効化はできます）';

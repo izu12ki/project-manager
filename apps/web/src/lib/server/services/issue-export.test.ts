@@ -300,25 +300,31 @@ describe('issue-export', () => {
 		});
 	});
 
-	it('ゲスト・閲覧者は出力できない', async () => {
+	it('ゲスト・閲覧者は出力できない（設定によらないので、D1 を読む前に断る）', async () => {
 		for (const actor of [guest, viewer]) {
 			const forbidden = expect.objectContaining({ code: 'forbidden' });
+			const before = roundTrips(db);
 			await expect(listExportIssueIds(as(actor), 'ACME', '')).rejects.toEqual(forbidden);
 			await expect(getExportIssues(as(actor), 'ACME', [idOf['ACME-1']])).rejects.toEqual(forbidden);
 			await expect(getExportComments(as(actor), 'ACME', [idOf['ACME-1']], 0)).rejects.toEqual(
 				forbidden
 			);
+			await expect(getExportCustomFields(as(actor), 'ACME')).rejects.toEqual(forbidden);
+			expect(roundTrips(db) - before).toBe(0);
 		}
 	});
 
-	it('管理者が CSV 出力を管理者のみにすると、メンバーは出力できない（管理者はできる）', async () => {
+	it('管理者が CSV 出力を管理者のみにすると、メンバーは出力できない（理由を画面に出す restricted。管理者はできる）', async () => {
 		await updateHeavyOpsPolicy(as(admin), { api: 'guest', export: 'admin', bulkEdit: 'guest' });
-		const forbidden = expect.objectContaining({ code: 'forbidden' });
+		const restricted = expect.objectContaining({
+			code: 'restricted',
+			message: '管理者がこの操作を使えるロールを限っています'
+		});
 		const ids = [idOf['ACME-1']];
-		await expect(listExportIssueIds(as(member), 'ACME', '')).rejects.toEqual(forbidden);
-		await expect(getExportIssues(as(member), 'ACME', ids)).rejects.toEqual(forbidden);
-		await expect(getExportComments(as(member), 'ACME', ids, 0)).rejects.toEqual(forbidden);
-		await expect(getExportCustomFields(as(member), 'ACME')).rejects.toEqual(forbidden);
+		await expect(listExportIssueIds(as(member), 'ACME', '')).rejects.toEqual(restricted);
+		await expect(getExportIssues(as(member), 'ACME', ids)).rejects.toEqual(restricted);
+		await expect(getExportComments(as(member), 'ACME', ids, 0)).rejects.toEqual(restricted);
+		await expect(getExportCustomFields(as(member), 'ACME')).rejects.toEqual(restricted);
 		expect((await listExportIssueIds(as(admin), 'ACME', 'status=all')).ids.length).toBeGreaterThan(
 			0
 		);

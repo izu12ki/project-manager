@@ -45,11 +45,11 @@
 		dialog?.showModal();
 	}
 
-	/** 400 はサーバーの文言（件数の上限など）を、一覧が変わり続けたときはその旨を出し、それ以外は決まった文を出す */
+	/** 400 と 403（管理者が操作を使えるロールを限った）はサーバーの文言（件数の上限など）を、一覧が変わり続けたときはその旨を出し、それ以外は決まった文を出す */
 	const failure = (err: unknown) => {
 		if (err instanceof ExportListChangedError) return err.message;
 		const { status, body } = (err ?? {}) as { status?: number; body?: { message?: string } };
-		return status === 400 && body?.message
+		return (status === 400 || status === 403) && body?.message
 			? body.message
 			: 'CSV を出力できませんでした。もう一度お試しください';
 	};

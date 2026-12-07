@@ -82,7 +82,7 @@
 		} catch (err) {
 			const { status, body } = (err ?? {}) as { status?: number; body?: { message?: string } };
 			pickError =
-				status === 400 && body?.message
+				(status === 400 || status === 403) && body?.message
 					? body.message
 					: '課題を選べませんでした。もう一度お試しください';
 		} finally {

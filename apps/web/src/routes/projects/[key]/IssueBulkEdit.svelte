@@ -125,10 +125,10 @@
 		dialog?.showModal();
 	}
 
-	/** 400 はサーバーの文言（担当にできない人など）を、それ以外は決まった文を出す */
+	/** 400 と 403（管理者が操作を使えるロールを限った）はサーバーの文言（担当にできない人など）を、それ以外は決まった文を出す */
 	const failure = (err: unknown) => {
 		const { status, body } = (err ?? {}) as { status?: number; body?: { message?: string } };
-		return status === 400 && body?.message
+		return (status === 400 || status === 403) && body?.message
 			? body.message
 			: '変更できませんでした。もう一度お試しください';
 	};

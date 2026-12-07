@@ -167,9 +167,12 @@ describe('bulkEditIssues', () => {
 			skipped: []
 		});
 		expect(await issueOf(1)).toMatchObject({ status: 'in_progress', assigneeIds: [] });
+		// 閲覧者は設定によらず使えないので、D1 を読む前に断る
+		const before = roundTrips(db);
 		const denied = await edit(viewer, [2], { status: 'done' }).catch((e: unknown) => e);
 		expect(denied).toBeInstanceOf(AppError);
-		expect(['forbidden', 'not_found']).toContain((denied as AppError).code);
+		expect((denied as AppError).code).toBe('forbidden');
+		expect(roundTrips(db) - before).toBe(0);
 		await expect(edit(viewer, [2], {}, 'コメント')).rejects.toBeInstanceOf(AppError);
 		await db.update(projectTable).set({ archivedAt: new Date() });
 		await expect(edit(admin, [2], { status: 'done' })).rejects.toBeInstanceOf(AppError);
@@ -179,13 +182,13 @@ describe('bulkEditIssues', () => {
 
 	it('管理者がまとめて操作をメンバー以上にすると、ゲストはできず課題も変わらない', async () => {
 		await updateHeavyOpsPolicy(as(admin), { api: 'guest', export: 'member', bulkEdit: 'member' });
-		await expect(edit(guest, [1], { status: 'done' })).rejects.toMatchObject({
-			code: 'forbidden'
-		});
-		await expect(edit(guest, [1], {}, 'コメント')).rejects.toMatchObject({ code: 'forbidden' });
-		await expect(listBulkEditNumbers(as(guest), 'ACME', '')).rejects.toMatchObject({
-			code: 'forbidden'
-		});
+		const restricted = {
+			code: 'restricted',
+			message: '管理者がこの操作を使えるロールを限っています'
+		};
+		await expect(edit(guest, [1], { status: 'done' })).rejects.toMatchObject(restricted);
+		await expect(edit(guest, [1], {}, 'コメント')).rejects.toMatchObject(restricted);
+		await expect(listBulkEditNumbers(as(guest), 'ACME', '')).rejects.toMatchObject(restricted);
 		expect((await issueOf(1)).status).toBe('todo');
 		expect(await commentsOf(1)).toHaveLength(0);
 		expect(await edit(member, [1], { status: 'done' })).toEqual({ done: [1], skipped: [] });

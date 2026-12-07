@@ -110,7 +110,7 @@ describe('api keys', () => {
 		});
 		const restricted = ctxOf(createTestBase(db), member);
 		await expect(createApiKey(restricted, { name: 'again' })).rejects.toMatchObject({
-			code: 'forbidden'
+			code: 'restricted'
 		});
 		const [k] = await listApiKeys(restricted);
 		await revokeApiKey(restricted, k.id);

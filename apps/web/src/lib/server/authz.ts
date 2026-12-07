@@ -39,17 +39,33 @@ export {
 
 const RANK: Record<Role, number> = { viewer: 0, guest: 1, member: 2, admin: 3 };
 
-export function canHeavy(actor: Actor, op: HeavyOp, policy: HeavyOpsPolicy): boolean {
-	if (actor.role === 'viewer') return false;
-	let min = policy[op];
-	// CSV 出力はゲストには広げない（顧客に課題とコメントをまとめて持ち出させない）。guest が保存されていてもメンバー以上
-	if (op === 'export' && min === 'guest') min = 'member';
-	return RANK[actor.role] >= RANK[min];
+/**
+ * 設定によらず使えない（閲覧者はどれも使えない。CSV 出力はゲストには広げない（顧客に課題とコメントをまとめて持ち出させない）。
+ * guest が保存されていてもメンバー以上）
+ */
+function excludedRole(actor: Actor, op: HeavyOp): boolean {
+	return actor.role === 'viewer' || (op === 'export' && actor.role === 'guest');
 }
 
+export function canHeavy(actor: Actor, op: HeavyOp, policy: HeavyOpsPolicy): boolean {
+	return !excludedRole(actor, op) && RANK[actor.role] >= RANK[policy[op]];
+}
+
+/**
+ * 設定によらず使えないロールなら forbidden（ほかの権限エラーと同じく 404 になる）。設定を読む前に呼び、
+ * 使えない人の呼び出しで D1 を読まない
+ */
+export function authorizeHeavyRole(actor: Actor, op: HeavyOp): void {
+	if (excludedRole(actor, op)) throw new AppError('forbidden', 'この操作は使えません');
+}
+
+/**
+ * 使えなければ投げる。設定で外れたロールは restricted（開いたままの画面から呼ばれたとき、404 ではなく理由を出す）
+ */
 export function authorizeHeavy(actor: Actor, op: HeavyOp, policy: HeavyOpsPolicy): void {
+	authorizeHeavyRole(actor, op);
 	if (!canHeavy(actor, op, policy)) {
-		throw new AppError('forbidden', '管理者がこの操作を使えるロールを限っています');
+		throw new AppError('restricted', '管理者がこの操作を使えるロールを限っています');
 	}
 }
 

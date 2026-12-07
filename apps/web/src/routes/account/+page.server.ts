@@ -136,9 +136,8 @@ export const actions: Actions = {
 				const { token } = await createApiKey(ctx, formObject(await request.formData()));
 				return { apiKeyToken: token };
 			} catch (e) {
-				// 管理者が API を絞った後に、開いたままの画面から送られたとき。404 ではなくカードに理由を出す
-				// （handleAction は forbidden を 404 にする）。閲覧者は今までどおり
-				if (e instanceof AppError && e.code === 'forbidden' && ctx.actor.role !== 'viewer') {
+				// 管理者が API を絞った後に、開いたままの画面から送られたとき。操作の共通の文言ではなく、API キーの文言を出す
+				if (e instanceof AppError && e.code === 'restricted') {
 					return fail(403, { message: API_KEY_RESTRICTED_NOTE, fields: {} });
 				}
 				throw e;

@@ -1,7 +1,17 @@
 import { error, fail, isHttpError, isRedirect } from '@sveltejs/kit';
 
+/**
+ * restricted は管理者の設定（重い操作を使えるロール）で使えない操作。forbidden と違い 404 にせず、理由を 403 で返す
+ * （断るのは設定だけを見たうえでなので、プロジェクトや課題があるかは漏れない）
+ */
 export type ErrorCode =
-	'not_found' | 'forbidden' | 'unauthorized' | 'validation' | 'conflict' | 'rate_limited';
+	| 'not_found'
+	| 'forbidden'
+	| 'unauthorized'
+	| 'validation'
+	| 'conflict'
+	| 'rate_limited'
+	| 'restricted';
 
 export class AppError extends Error {
 	constructor(
@@ -41,7 +51,7 @@ export function isUniqueViolation(e: unknown, column: string): boolean {
 	return false;
 }
 
-const FAIL_STATUS = { validation: 400, conflict: 409, rate_limited: 429 } as const;
+const FAIL_STATUS = { validation: 400, conflict: 409, rate_limited: 429, restricted: 403 } as const;
 
 export async function handleAction<T>(fn: () => Promise<T>) {
 	try {
@@ -61,6 +71,6 @@ export async function handleLoad<T>(fn: () => Promise<T>): Promise<T> {
 		if (isRedirect(e) || isHttpError(e) || !(e instanceof AppError)) throw e;
 		if (e.code === 'not_found' || e.code === 'forbidden' || e.code === 'unauthorized')
 			error(404, 'Not found');
-		error(400, e.message);
+		error(e.code === 'restricted' ? 403 : 400, e.message);
 	}
 }

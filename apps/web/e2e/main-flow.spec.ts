@@ -1315,6 +1315,11 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(exportSelect).toHaveValue('admin');
 	await expect(page.getByLabel('API キー')).toHaveValue('guest');
 	await expect(page.getByLabel('課題一覧のまとめて操作')).toHaveValue('guest');
+	// 開いたままの課題一覧から出力しようとすると、汎用の「もう一度お試しください」ではなく理由が出る
+	await memberPage.getByRole('button', { name: 'CSV 出力' }).click();
+	const memberExport = memberPage.getByRole('dialog', { name: 'CSV 出力' });
+	await memberExport.getByRole('button', { name: '出力', exact: true }).click();
+	await expect(memberExport).toContainText('管理者がこの操作を使えるロールを限っています');
 	await memberPage.reload();
 	await expect(memberPage.getByRole('row', { name: /ログインできない/ })).toBeVisible();
 	await expect(memberPage.getByRole('button', { name: 'CSV 出力' })).toHaveCount(0);
@@ -1338,6 +1343,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(memberPage.getByTestId('api-key-token')).toHaveCount(0);
 	await memberPage.reload();
 	await expect(memberPage.getByRole('note')).toContainText('新しいキーは作れません');
+	// キーを持っていない人には「今あるキーも使えません」は出さない
+	await expect(memberPage.getByRole('note')).not.toContainText('今あるキー');
 	await expect(createKey).toHaveCount(0);
 	await saveSetting('API キー', '管理者・メンバー・ゲスト');
 	await memberPage.reload();

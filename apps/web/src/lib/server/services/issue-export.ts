@@ -16,7 +16,7 @@ import {
 import { parseListFilters } from '#lib/issue-filters.ts';
 import { parseIssueSort } from '#lib/issue-sort.ts';
 import { todayJst } from '#lib/labels.ts';
-import { authorize, authorizeHeavy } from '../authz';
+import { authorize, authorizeHeavy, authorizeHeavyRole } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
@@ -46,6 +46,7 @@ export async function listExportIssueIds(
 		pageSize = EXPORT_ID_PAGE
 	}: { offset?: number; max?: number; pageSize?: number } = {}
 ): Promise<{ ids: string[]; more: boolean }> {
+	authorizeHeavyRole(ctx.actor, 'export');
 	const { db } = ctx;
 	const { where, order } = matchingList(ctx, key, search);
 	const limit = Math.max(0, Math.min(pageSize, max - offset));
@@ -157,6 +158,7 @@ export async function getExportIssues(
 	key: string,
 	ids: string[]
 ): Promise<ExportIssue[]> {
+	authorizeHeavyRole(ctx.actor, 'export');
 	checkIds(ids);
 	const { db } = ctx;
 	const [policy, access, rows] = await ctx.readBatch([
@@ -201,6 +203,7 @@ export async function getExportCustomFields(
 	ctx: AppContext,
 	key: string
 ): Promise<CustomFieldDef[]> {
+	authorizeHeavyRole(ctx.actor, 'export');
 	const { db } = ctx;
 	const [policy, access, rows] = await ctx.readBatch([
 		heavyOpsPolicyRead(db),
@@ -219,6 +222,7 @@ export async function getExportComments(
 	ids: string[],
 	offset: number
 ): Promise<ExportComment[]> {
+	authorizeHeavyRole(ctx.actor, 'export');
 	checkIds(ids);
 	const { db } = ctx;
 	const [policy, access, rows] = await ctx.readBatch([

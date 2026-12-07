@@ -36,6 +36,13 @@ describe('handleAction', () => {
 			expect(isHttpError(e) && e.status).toBe(404);
 		}
 	});
+	it('restricted（管理者の設定で使えない操作）は理由付きの 403 の fail にする', async () => {
+		const r: unknown = await handleAction(async () => {
+			throw new AppError('restricted', '管理者が限っています');
+		});
+		expect(isActionFailure(r) && r.status).toBe(403);
+		expect(isActionFailure(r) && r.data).toEqual({ message: '管理者が限っています', fields: {} });
+	});
 	it('AppError 以外はそのまま投げる', async () => {
 		await expect(
 			handleAction(async () => {

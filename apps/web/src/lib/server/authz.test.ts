@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	authorizeHeavy,
+	authorizeHeavyRole,
 	can,
 	canHeavy,
 	DEFAULT_HEAVY_OPS_POLICY,
@@ -90,14 +91,30 @@ describe('canHeavy', () => {
 		expect(canHeavy(member, 'api', { ...p, api: 'admin' })).toBe(false);
 	});
 
-	it('authorizeHeavy は使えないとき forbidden', () => {
-		expect(() => authorizeHeavy(guest, 'bulkEdit', only('member'))).toThrow(AppError);
+	const codeOf = (fn: () => void) => {
 		try {
-			authorizeHeavy(guest, 'bulkEdit', only('member'));
+			fn();
 		} catch (e) {
-			expect((e as AppError).code).toBe('forbidden');
+			expect(e).toBeInstanceOf(AppError);
+			return (e as AppError).code;
 		}
-		expect(() => authorizeHeavy(member, 'bulkEdit', only('member'))).not.toThrow();
+		return null;
+	};
+
+	it('authorizeHeavy は設定で外れたロールを restricted（理由を画面に出す）、設定によらず使えないロールを forbidden にする', () => {
+		expect(codeOf(() => authorizeHeavy(guest, 'bulkEdit', only('member')))).toBe('restricted');
+		expect(codeOf(() => authorizeHeavy(member, 'export', only('admin')))).toBe('restricted');
+		expect(codeOf(() => authorizeHeavy(viewer, 'bulkEdit', only('guest')))).toBe('forbidden');
+		expect(codeOf(() => authorizeHeavy(guest, 'export', only('guest')))).toBe('forbidden');
+		expect(codeOf(() => authorizeHeavy(member, 'bulkEdit', only('member')))).toBeNull();
+	});
+
+	it('authorizeHeavyRole は設定を読まずに、設定によらず使えないロール（閲覧者・ゲストの CSV 出力）だけを forbidden にする', () => {
+		for (const op of ops) expect(codeOf(() => authorizeHeavyRole(viewer, op))).toBe('forbidden');
+		expect(codeOf(() => authorizeHeavyRole(guest, 'export'))).toBe('forbidden');
+		expect(codeOf(() => authorizeHeavyRole(guest, 'bulkEdit'))).toBeNull();
+		expect(codeOf(() => authorizeHeavyRole(guest, 'api'))).toBeNull();
+		for (const op of ops) expect(codeOf(() => authorizeHeavyRole(member, op))).toBeNull();
 	});
 });
 

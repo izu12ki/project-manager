@@ -106,6 +106,7 @@
 		<AppSidebar
 			user={data.user}
 			projects={data.projects}
+			unread={data.unread}
 			{mobileOpen}
 			inert={isMobile.current && !mobileOpen}
 		/>

@@ -2131,3 +2131,67 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 
 	expect(problems).toEqual([]);
 });
+
+// 未読数は最初の画面のデータで届き、取り直しは 1 分に 1 回まで（Workers の無料プランの 1 日のリクエスト数を使いすぎない）。
+// main-flow の時計に影響させないよう、新しいブラウザコンテキストで時計を差し替える。main-flow が作ったメンバー（パスワードは再設定後のもの）と課題を使う
+test('サイドバーの未読数は最初の画面のデータで届き、取り直しは 1 分に 1 回まで', async ({
+	browser,
+	baseURL
+}) => {
+	const context = await browser.newContext({ baseURL });
+	await context.clock.install();
+	const page = await context.newPage();
+	let counts = 0;
+	page.on('request', (r) => {
+		if (r.url().includes('/getUnreadCount')) counts++;
+	});
+	await login(page, 'member@example.com', 'reset-password-1');
+	const badge = page.getByTestId('unread-badge');
+	const before = (await badge.isVisible()) ? Number(await badge.innerText()) : 0;
+
+	// ログイン直後の画面と、一覧 → ボード → 自分の課題と移る間は、取りにいかない
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	await page.getByRole('link', { name: 'ボード' }).click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/board$/);
+	await page.getByRole('link', { name: '自分の課題' }).click();
+	await expect(page).toHaveURL(/\/issues$/);
+	expect(counts).toBe(0);
+
+	// 別のユーザーが通知を増やす
+	const other = await browser.newContext({ baseURL });
+	const adminPage = await other.newPage();
+	await login(adminPage, 'admin@example.com');
+	await adminPage.goto('/projects/ACME/issues/1');
+	await adminPage.getByRole('textbox', { name: 'コメントを追加' }).fill('未読数の取り直しの確認');
+	await adminPage.getByRole('button', { name: 'コメントする' }).click();
+	await expect(adminPage.locator('.markdown').getByText('未読数の取り直しの確認')).toBeVisible();
+	await other.close();
+
+	// 1 分たつ前に移っても取りにいかず、バッジは増えない
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	expect(counts).toBe(0);
+	if (before > 0) await expect(badge).toHaveText(String(before));
+	else await expect(badge).toBeHidden();
+
+	// 1 分たった後の最初の移動で 1 回取りにいき、続けて移っても増えない
+	await page.clock.fastForward('01:01');
+	await page.getByRole('link', { name: '自分の課題' }).click();
+	await expect(page).toHaveURL(/\/issues$/);
+	await expect(badge).toHaveText(String(before + 1));
+	expect(counts).toBe(1);
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	expect(counts).toBe(1);
+	await context.close();
+});

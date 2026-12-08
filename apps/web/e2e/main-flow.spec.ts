@@ -831,6 +831,35 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(badge).toBeHidden();
 	await restoreUnreadCount();
 	await expect(badge).toBeHidden();
+	// 前に開いた課題の詳細がブラウザに残っていても、開き直したときは古い値で既読にするかを決めない。
+	// 課題一覧へ移った後で管理者がコメントし、ゲストが課題を開き直すと、そのコメントの通知は既読になる。
+	// 読み込み直して、未読のない詳細（既読のリクエストを送らない値）をブラウザに持たせてから移る
+	const reloaded = page.waitForResponse((r) => r.url().includes('/getComments'));
+	await page.reload();
+	await reloaded;
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	const commenter = await browser.newPage({ baseURL });
+	await watchProblems(commenter.context(), problems);
+	await login(commenter, 'admin@example.com');
+	await commenter.goto('/projects/ACME/issues/1');
+	await commenter.getByRole('textbox', { name: 'コメントを追加' }).fill('開き直しの確認');
+	await commenter.getByRole('button', { name: 'コメントする' }).click();
+	await expect(commenter.locator('.markdown').getByText('開き直しの確認')).toBeVisible();
+	await commenter.close();
+	await page.getByRole('link', { name: 'ログインできない' }).click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/1$/);
+	await expect(page.locator('.markdown').getByText('開き直しの確認')).toBeVisible();
+	// 次の画面へ移ると未読数を取り直す。開き直した課題の通知は既読なので、バッジは出ない
+	await page.getByRole('link', { name: /通知/ }).click();
+	await expect(page).toHaveURL(/\/notifications$/);
+	await expect(
+		page.getByRole('button', { name: /コメントしました: 開き直しの確認/ })
+	).toBeVisible();
+	await expect(badge).toBeHidden();
 	await page.goto('/projects/ACME/board');
 	const movedCard = savedResponse(page);
 	await dragTo(

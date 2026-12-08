@@ -11,6 +11,9 @@
 		rendererLoad.catch(() => (rendererLoad = undefined));
 		return rendererLoad;
 	}
+
+	/** 表示した課題の詳細の値（同じ課題を開き直したときに、前の表示の値かどうかを見分ける） */
+	const shownDetails = new WeakSet<object>();
 </script>
 
 <script lang="ts">
@@ -106,22 +109,6 @@
 	const post = $derived(postComment.for(`${projectKey}-${number}`));
 	// query は分けておき、コメントの更新では課題側を取り直さない
 	const detailQuery = $derived(getIssueDetail(ref));
-	// 開いた課題に自分宛ての未読（通知・ウォッチ）があれば既読にする（サイドバーの未読数はコマンドが取り直す）。
-	// なければリクエストを送らず、詳細と一緒に届いた未読数でサイドバーを更新する。
-	// 課題ごとに 1 回だけ。今の課題の query の値で決め（前の課題の値で決めない）、
-	// コマンドや未読数の状態を依存に含めない
-	let readChecked: object | undefined;
-	$effect(() => {
-		const q = detailQuery;
-		const loaded = q.current;
-		if (!loaded || readChecked === q) return;
-		readChecked = q;
-		const { key, number } = ref;
-		untrack(() => {
-			if (loaded.unread) void readIssueNotifications({ key, number }).catch(() => {});
-			else getUnreadCount().set(loaded.unreadCounts);
-		});
-	});
 	// コメント・編集履歴・添付はサーバーの描画では取らず、ブラウザから別のリクエストで取る。
 	// コメントの Markdown の変換と描画は件数に比例して重く、1 回のリクエストにまとめると
 	// Workers Free の CPU 時間（10ms）を超えやすいため。
@@ -129,6 +116,34 @@
 	const commentsQuery = $derived(browser ? getComments(ref) : undefined);
 	const changesQuery = $derived(browser ? getChanges(ref) : undefined);
 	const attachmentsQuery = $derived(browser ? getAttachments(ref) : undefined);
+	// 開いた課題に自分宛ての未読（通知・ウォッチ）があれば既読にする（サイドバーの未読数はコマンドが取り直す）。
+	// なければリクエストを送らず、詳細と一緒に届いた未読数でサイドバーを更新する。課題ごとに 1 回だけ決める。
+	// kit は使わなくなった query の値を少しの間持つので、同じ課題を開き直すと前に表示した値がそのまま出る。
+	// その値なら、詳細・コメント・変更履歴・添付を取り直し、取り直した値で決める（古い表示と古い未読で判断しない）
+	let readChecked: object | undefined;
+	$effect(() => {
+		const q = detailQuery;
+		const loaded = q.current;
+		if (!loaded) return;
+		if (readChecked !== q) {
+			if (shownDetails.has(loaded)) {
+				untrack(() => {
+					void q.refresh();
+					void commentsQuery?.refresh();
+					void changesQuery?.refresh();
+					void attachmentsQuery?.refresh();
+				});
+				return;
+			}
+			readChecked = q;
+			const { key, number } = ref;
+			untrack(() => {
+				if (loaded.unread) void readIssueNotifications({ key, number }).catch(() => {});
+				else getUnreadCount().set(loaded.unreadCounts);
+			});
+		}
+		shownDetails.add(loaded);
+	});
 	/**
 	 * query の取得を始めてから first を返す（query は current などを読んだときに取りにいく）。
 	 * 課題側を待った後で読むと、課題側が届くまで取得が始まらず、往復の長い環境では待ちが倍になる

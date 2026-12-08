@@ -4,6 +4,9 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<!-- 画面のアイコンは静的な枠に書く。JS が描いてから足すと、ブラウザはその前に /favicon.ico を取りにいき、
+		     それが Worker に届く（ログインしていなければ、ログイン画面への転送と転送先の画面の 2 回） -->
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<script>
 			// 描画前にテーマと文字の大きさを確定させてちらつきを防ぐ（テーマの保存値がなければ OS 設定に従う）
 			(function () {

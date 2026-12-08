@@ -289,6 +289,14 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	)) {
 		expect(scriptSrc).toContain(hash);
 	}
+	// 画面のアイコンは枠の HTML に最初から書いてあり、静的配信から返る。JS が描いてから足すと、ブラウザはその前に
+	// /favicon.ico を取りにいき、Worker に届く（ログインしていなければ、ログイン画面への転送と転送先の画面の 2 回）。
+	// ブラウザのアイコンの読み込みは page.on('request') に出ない（headless では読み込みもしない）ので、枠の HTML と
+	// アイコンの応答で確かめる。ログインしていなくても転送されない（Worker を通らない）こと
+	expect(await loginRes?.text()).toContain('<link rel="icon" href="/favicon.svg"');
+	const icon = await page.request.get('/favicon.svg', { maxRedirects: 0 });
+	expect(icon.status()).toBe(200);
+	expect(icon.headers()['content-type']).toContain('image/svg+xml');
 	// Worker が画面の URL に答えたとき（Sec-Fetch-Mode を送らない読み込み。page.request もそう）は、SvelteKit の
 	// CSP のヘッダーが付き、フレームへの埋め込みもそこで断る
 	expect((await page.request.get('/login')).headers()['content-security-policy']).toContain(

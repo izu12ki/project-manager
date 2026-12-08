@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Tact のロゴ（指揮棒と、振った軌跡）。src/lib/assets/favicon.svg とドキュメントのロゴも同じ図形
+	// Tact のロゴ（指揮棒と、振った軌跡）。static/favicon.svg とドキュメントのロゴも同じ図形
 	let { size = 32 }: { size?: number } = $props();
 	// 同じページに複数置いてもグラデーションの id がぶつからないように
 	const uid = $props.id();

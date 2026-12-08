@@ -39,7 +39,13 @@ export const user = sqliteTable(
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
-	(t) => [uniqueIndex('user_email_uq').on(t.email)]
+	(t) => [
+		uniqueIndex('user_email_uq').on(t.email),
+		// 管理者だけを引く（担当者候補。services/projects.ts の assignableUsersQuery）。条件はクエリでもリテラルで書く
+		index('user_admin_idx')
+			.on(t.id)
+			.where(sql`${t.role} = 'admin'`)
+	]
 );
 
 export const session = sqliteTable(
@@ -576,9 +582,30 @@ export const notification = sqliteTable(
 	(t) => [
 		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_created_idx').on(t.userId, t.createdAt),
-		index('notification_project_idx').on(t.projectId)
+		index('notification_project_idx').on(t.projectId),
+		// 課題を開いたときに、その課題の自分宛ての未読だけを引く（markIssueRead・課題の詳細）
+		index('notification_user_issue_unread_idx')
+			.on(t.userId, t.issueId)
+			.where(sql`${t.readAt} is null`)
 	]
 );
+
+/**
+ * ユーザーごとのサイドバーの未読数（通知・ウォッチ中）。画面を開くたびに未読を数えずに、この 1 行を読む
+ * （services/notifications.ts の unreadCounts）。アプリからは書かない。
+ * notification・watch の INSERT・UPDATE・DELETE のトリガーが数を足し引きし、見えなくなった未読（プロジェクトから外れた、
+ * 管理者でなくなった、課題の削除、プロジェクトのアーカイブ）は project_member・user・issue・project のトリガーが既読にする
+ * （ウォッチは外す）ので、ここには見える未読だけが数えられる（drizzle/20261208*_unread_counter/migration.sql）。
+ * これらの表を作り直すとトリガーが消えるので、作り直すマイグレーションではトリガーも作り直すこと
+ * （db/user-unread.test.ts が確かめる）
+ */
+export const userUnread = sqliteTable('user_unread', {
+	userId: text('user_id')
+		.primaryKey()
+		.references(() => user.id, { onDelete: 'cascade' }),
+	notifications: integer().notNull().default(0),
+	watching: integer().notNull().default(0)
+});
 
 /** Webhook で送る出来事の選択。一括 API の起票・更新はそれぞれ created・updated に含める */
 export const WEBHOOK_EVENTS = ['created', 'updated', 'commented', 'deleted'] as const;

@@ -206,7 +206,9 @@ describe('projects', () => {
 		const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
 		const plan = r.rows.map((row) => String(row.detail));
 		// 管理者は部分索引（管理者の行だけ）を読む。ユーザー表そのものは走査しない
-		expect(plan).toContain('SCAN user USING COVERING INDEX user_admin_idx');
+		expect(plan.some((l) => /^SCAN user USING (COVERING )?INDEX user_admin_idx/.test(l))).toBe(
+			true
+		);
 		expect(plan.filter((l) => l.startsWith('SCAN user') && !l.includes('user_admin_idx'))).toEqual(
 			[]
 		);

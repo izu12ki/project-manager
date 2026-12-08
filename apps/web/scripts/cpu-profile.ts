@@ -1,11 +1,15 @@
-// 手元の wrangler dev（pnpm perf:server）で、リクエストごとの CPU 時間と D1 の往復回数を測る。
+// ローカルの wrangler dev（pnpm perf:server）で、リクエストごとの CPU 時間と D1 の往復回数を測る。
 //
-//   node scripts/cpu-profile.ts / /projects/ACME /projects/ACME/issues/1
-//   node scripts/cpu-profile.ts --email admin@example.com --password '...' --self LOGIN '/admin/users'
+//   node scripts/cpu-profile.ts '/projects/ACME/__data.json?x-sveltekit-invalidated=111' '/_app/remote/<id>/getIssueDetail?payload=…'
+//   node scripts/cpu-profile.ts --email admin@example.com --password '...' --self LOGIN '/admin/users/__data.json?x-sveltekit-invalidated=111'
 //
+// 画面の HTML は静的な枠で、開いたときに Worker に届くのは画面のデータ（`<画面のパス>/__data.json`）と
+// 画面の関数（`/_app/remote/…`）のリクエスト。測る URL は、ブラウザの開発者ツールのネットワークの一覧からクエリ文字列ごと写す。
+// 画面のパス（`/projects/ACME` など）をそのまま渡すと、Worker がデータの入っていない枠を返す処理を測ることになる。
 // route は `/path`、`GET /path`、`LOGIN`（ログインそのもの）、`SAVE <key>/<番号>`（課題の保存。タイトルを毎回変え、
 // 1 回ごとに番号を 1 つ進める）、`CREATE <key>`（起票。毎回 1 件増える）。--form 'assigneeIds=<id>&...' で SAVE・CREATE に項目を足せる。
-// `CMD <id>/<名前>`（remote command。引数は --arg に JSON で渡す。id はビルドした client の JS の `_e(`<id>/<名前>`)` から読む）。
+// `CMD <id>/<名前>`（remote command。引数は --arg に JSON で渡す。id はビルドした client の JS
+// （.svelte-kit/cloudflare/client/_app/immutable/）の中の `<id>/<名前>` の文字列から読む）。
 // --arg の中の `{n}` は回の番号（0 から）、`{uuid}` は回ごとの UUID、`"{nums:K}"`（引用符ごと）は n 回目の
 // [n*K+1, …, n*K+K] の配列に置き換える（書き込む command を、毎回別の課題・別の操作として呼ぶため）。
 // 出力は route ごとの「CPU ms/回・D1 往復・ステータス」。
@@ -13,13 +17,15 @@
 //
 // - CPU 時間は workerd の V8 インスペクタで取ったサンプルのうち、idle 以外の時間の合計を回数で割ったもの。
 //   wrangler の 9230 番（プロキシ）は CDP の応答を返さないので、workerd 自身のインスペクタに繋ぐ（自動で探す。--inspector で指定も可）。
-// - 応答は圧縮させない（accept-encoding: identity）。手元の workerd は gzip の圧縮を Worker の CPU 時間に含めるが、
-//   本番ではエッジで圧縮されて CPU 時間に入らないため（2026-11 の計測: 課題一覧が手元 10.6ms → 7.9ms、本番は差なし）。
-// - 本番の中央値は手元の 0.5〜1.4 倍（画面を組み立てるリクエストは 1〜1.4 倍。2026-11-28、同じデータで比較）。本番はばらつきが大きく、
-//   1 割ほどは中央値の 1.5〜2 倍になる。無料プランの 10ms に余裕を持たせるなら手元で 5ms 以下が目安。
+// - 応答は圧縮させない（accept-encoding: identity）。ローカルの workerd は gzip の圧縮を Worker の CPU 時間に含めるが、
+//   本番ではエッジで圧縮されて CPU 時間に入らないため（2026-11 の計測: 課題一覧がローカルで 10.6ms → 7.9ms、本番は差なし）。
+// - 本番の中央値はローカルの 0.5〜1.4 倍（CPU 時間の長いリクエストは 1〜1.4 倍。2026-11-28、同じデータで比較）。本番はばらつきが大きく、
+//   1 割ほどは中央値の 1.5〜2 倍になる。無料プランの 10ms に余裕を持たせるならローカルで 5ms 以下が目安。
 // - D1 の往復は wrangler dev の Local Explorer が記録するトレース（d1_* の span）を、route ごとに 1 回だけ実行して数える。
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { derivePasswordKey } from '../src/lib/password-key.ts';
 
@@ -265,12 +271,25 @@ function binaryForm(data: Record<string, unknown>): Uint8Array<ArrayBuffer> {
 	return body;
 }
 
-/** 課題の画面に埋め込まれた remote query の結果のキー（<id>/getIssueDetail/…）から、issue.remote.ts の id を読む */
-async function issueRemoteId(path: string): Promise<string> {
-	const html = await (await fetch(base + path, { headers: { cookie, ...IDENTITY } })).text();
-	const m = html.match(/([a-z0-9]+)\/getIssueDetail\//);
-	if (!m) throw new Error(`${path}: getIssueDetail の id が見つかりません`);
-	return m[1];
+/**
+ * 画面の関数の id（`/_app/remote/<id>/<名前>` の <id>）を、ビルドした client の JS から読む。
+ * 画面はサーバーで描かない（静的な枠）ので、HTML には埋め込まれていない。id は kit がファイルのパスから作るハッシュだが、
+ * 作り方は kit の内部なので計算せず、ブラウザが実際に呼ぶ JS の中の `<id>/<名前>` の文字列を探す。
+ * pnpm perf:server は起動の前にここへビルドするので、動いているサーバーと同じ id になる
+ */
+function remoteId(name: string): string {
+	const dir = fileURLToPath(
+		new URL('../.svelte-kit/cloudflare/client/_app/immutable/', import.meta.url)
+	);
+	const pattern = new RegExp(`["'\`]([a-z0-9]+)/${name}["'\`]`);
+	for (const file of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+		if (!file.endsWith('.js')) continue;
+		const m = readFileSync(join(dir, file), 'utf8').match(pattern);
+		if (m) return m[1];
+	}
+	throw new Error(
+		`${dir} に ${name} の id が見つかりません。pnpm perf:server でビルドしてください`
+	);
 }
 
 const results: { route: string; ms: number; trips: number; status: number }[] = [];
@@ -292,7 +311,7 @@ for (const route of routes) {
 	};
 	if (method === 'SAVE') {
 		const [key, first] = path.split('/');
-		const id = await issueRemoteId(`/projects/${key}/issues/${first}`);
+		const id = remoteId('saveIssue');
 		let n = 0;
 		request = async () => {
 			// 同じ課題を保存し続けると編集履歴が伸び、応答（取り直した履歴）が実際より重くなるので、1 回ごとに次の課題へ移る

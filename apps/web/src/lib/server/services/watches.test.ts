@@ -9,21 +9,16 @@ import { addComment, editComment } from './comments';
 import { getIssueDetailRows } from './issue-detail';
 import { bulkUpdateIssues } from './issue-bulk';
 import { createIssue, deleteIssue, moveIssue, updateIssue } from './issues';
-import { markIssueRead } from './notifications';
+import { markIssueRead, unreadCounts } from './notifications';
 import { addMember, removeMember, setProjectArchived } from './projects';
-import {
-	countUnreadWatches,
-	listWatches,
-	unwatchIssue,
-	updateWatchNote,
-	watchIssue
-} from './watches';
+import { listWatches, unwatchIssue, updateWatchNote, watchIssue } from './watches';
 
 describe('watches', () => {
 	let db: DB;
 	let base: ReturnType<typeof createTestBase>;
 	let admin: Actor, me: Actor, other: Actor, viewer: Actor;
 	const as = (a: Actor) => ctxOf(base, a);
+	const unreadW = async (a: Actor) => (await unreadCounts(as(a))).watching;
 	const shown = async (a: Actor, filters: Parameters<typeof listWatches>[1] = {}) =>
 		(await listWatches(as(a), filters)).items.map((i) => `${i.projectKey}-${i.number}`);
 
@@ -85,13 +80,13 @@ describe('watches', () => {
 		]);
 	});
 
-	it('countUnreadWatches は未読だけを数える', async () => {
+	it('ウォッチ中の未読数は未読だけを数える', async () => {
 		await watchIssue(as(me), 'ACME', 1);
 		await watchIssue(as(me), 'ACME', 2);
-		expect(await countUnreadWatches(as(me))).toBe(0);
+		expect(await unreadW(me)).toBe(0);
 		await updateIssue(as(other), 'ACME', 1, { title: '変更' });
-		expect(await countUnreadWatches(as(me))).toBe(1);
-		expect(await countUnreadWatches(as(other))).toBe(0);
+		expect(await unreadW(me)).toBe(1);
+		expect(await unreadW(other)).toBe(0);
 	});
 
 	it('閲覧者はウォッチもメモもできない', async () => {
@@ -113,27 +108,29 @@ describe('watches', () => {
 		await expect(watchIssue(as(me), 'ACME', 99)).rejects.toMatchObject({ code: 'not_found' });
 	});
 
-	it('脱退・アーカイブ・削除で一覧と件数から消え、元に戻すと戻る', async () => {
+	it('アーカイブ・削除で一覧と件数から消え、脱退でウォッチが外れる。アーカイブを戻しても参加し直しても未読には戻らない', async () => {
 		await watchIssue(as(me), 'ACME', 1);
 		await updateIssue(as(other), 'ACME', 1, { title: '変更' });
-		const counts = async () => [
-			(await listWatches(as(me), {})).total,
-			await countUnreadWatches(as(me))
-		];
-		expect(await counts()).toEqual([1, 1]);
-
-		await removeMember(as(admin), 'ACME', me.id);
-		expect(await shown(me)).toEqual([]);
-		expect(await counts()).toEqual([0, 0]);
-		await addMember(as(admin), 'ACME', me.id);
+		const counts = async () => [(await listWatches(as(me), {})).total, await unreadW(me)];
 		expect(await counts()).toEqual([1, 1]);
 
 		await setProjectArchived(as(admin), 'ACME', true);
 		expect(await counts()).toEqual([0, 0]);
 		await setProjectArchived(as(admin), 'ACME', false);
-		expect(await counts()).toEqual([1, 1]);
+		expect(await counts()).toEqual([1, 0]);
 
+		await updateIssue(as(other), 'ACME', 1, { title: '変更2' });
+		expect(await counts()).toEqual([1, 1]);
 		await deleteIssue(as(other), 'ACME', 1);
+		expect(await counts()).toEqual([0, 0]);
+
+		await watchIssue(as(me), 'ACME', 2);
+		await updateIssue(as(other), 'ACME', 2, { title: '変更3' });
+		expect(await counts()).toEqual([1, 1]);
+		await removeMember(as(admin), 'ACME', me.id);
+		expect(await shown(me)).toEqual([]);
+		expect(await counts()).toEqual([0, 0]);
+		await addMember(as(admin), 'ACME', me.id);
 		expect(await counts()).toEqual([0, 0]);
 	});
 
@@ -219,10 +216,10 @@ describe('watches', () => {
 
 		it('markIssueRead で自分のウォッチが既読になる', async () => {
 			await updateIssue(as(other), 'ACME', 1, { title: 'x' });
-			expect(await countUnreadWatches(as(me))).toBe(1);
+			expect(await unreadW(me)).toBe(1);
 			await markIssueRead(as(me), 'ACME', 1);
 			expect(await unreadFor(me)).toBe(false);
-			expect(await countUnreadWatches(as(me))).toBe(0);
+			expect(await unreadW(me)).toBe(0);
 		});
 
 		it('課題の詳細は、自分がウォッチしているかを返す', async () => {

@@ -2,7 +2,6 @@
 	import { untrack } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { browser } from '$app/env';
 	import {
 		Bell,
 		ChevronsUpDown,
@@ -64,21 +63,21 @@
 
 	// 最初の画面の未読数はレイアウトのデータで届く（+layout.server.ts）ので、query に set して取りにいかない。
 	// kit の query は、set 済みなら読んでも取りにいかない。ただし最初の tick までに set しないと取りにいくので、
-	// コンポーネントの初期化中に同期で行う。サーバーでの描画では query を使わず、props の値をそのまま描く
-	const unread = browser ? getUnreadCount() : undefined;
+	// コンポーネントの初期化中に同期で行う
+	const unread = getUnreadCount();
 	const first = untrack(() => initialUnread);
-	if (unread && first) unread.set(first);
+	if (first) unread.set(first);
 	// レイアウトの load が動き直して件数が変わったときも反映する
 	$effect.pre(() => {
 		const next = initialUnread;
-		if (unread && next) untrack(() => unread.set(next));
+		if (next) untrack(() => unread.set(next));
 	});
 	// 新しい件数が入った時刻（set・取り直し・コマンドの結果・IssueView の set のどれでも。query の値が変わった時点）。
 	// 取り直しは 1 分に 1 回までにする（UNREAD_REFRESH_INTERVAL_MS）。件数が届いた時点から数えるので、
 	// 届いたばかりの件数を移動のたびに取り直さない
 	let lastAt = Date.now();
 	$effect(() => {
-		void unread?.current;
+		void unread.current;
 		lastAt = Date.now();
 	});
 	// 遷移では、前に件数が入ってから 1 分たっていれば取り直す。表示している間に定期的には取り直さない（開いたままの
@@ -94,10 +93,10 @@
 		menuOpen = false;
 		if (type === 'enter') return;
 		if (to?.route.id === '/projects/[key]/issues/[number=int]') return;
-		if (isUnreadStale(lastAt, Date.now()) && !unread?.loading) void unread?.refresh();
+		if (isUnreadStale(lastAt, Date.now()) && !unread.loading) void unread.refresh();
 	});
 	const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
-	const counts = $derived((unread ? unread.current : undefined) ?? initialUnread);
+	const counts = $derived(unread.current ?? initialUnread);
 	const unreadCount = $derived(counts?.notifications ?? 0);
 	const unreadLabel = $derived(countLabel(unreadCount));
 	const watchUnreadCount = $derived(counts?.watching ?? 0);

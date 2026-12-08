@@ -923,7 +923,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('link', { name: 'ログインできない' }).click();
 	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/1$/);
 	await expect(page.locator('.markdown').getByText('開き直しの確認')).toBeVisible();
-	// 次の画面へ移ると未読数を取り直す。開き直した課題の通知は既読なので、バッジは出ない
+	// 開き直した課題の通知は既読になり、サイドバーの未読数には既読にした後の件数が入る（IssueView）。
+	// 通知の画面へ移っても、バッジは出ない
 	await page.getByRole('link', { name: /通知/ }).click();
 	await expect(page).toHaveURL(/\/notifications$/);
 	await expect(

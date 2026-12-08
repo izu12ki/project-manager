@@ -87,12 +87,14 @@
 	// 最初の表示（type 'enter'）では取り直さない。件数は最初の画面のデータで届いている。
 	// 課題詳細へ移ったときは取り直さない。IssueView が、未読があれば既読コマンドで既読にした後の件数を、
 	// なければ詳細と一緒に届いた件数を入れる。
-	// 同時に取り直すと、既読にする前の件数が後から届いてバッジを上書きすることがある
+	// 同時に取り直すと、既読にする前の件数が後から届いてバッジを上書きすることがある。
+	// 取り直しの最中（応答が遅いとき）に移っても、もう 1 回は送らない（件数が届くまで lastAt は古いままなので、
+	// 見ないと移るたびに送り、1 分に 1 回までにならない）
 	afterNavigate(({ type, to }) => {
 		menuOpen = false;
 		if (type === 'enter') return;
 		if (to?.route.id === '/projects/[key]/issues/[number=int]') return;
-		if (isUnreadStale(lastAt, Date.now())) void unread?.refresh();
+		if (isUnreadStale(lastAt, Date.now()) && !unread?.loading) void unread?.refresh();
 	});
 	const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
 	const counts = $derived((unread ? unread.current : undefined) ?? initialUnread);

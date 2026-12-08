@@ -3,6 +3,7 @@
 	import favicon from '#lib/assets/favicon.svg';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronRight, PanelLeft } from '@lucide/svelte';
 	import { goToLogin } from '#lib/login-url.ts';
@@ -15,6 +16,9 @@
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
+
+	// 静的な枠の読み込み中の表示（app.html）。kit は画面を描いても枠の中身を消さないので、最初の描画で消す
+	onMount(() => document.getElementById('boot-progress')?.remove());
 
 	const isMobile = new MediaQuery('max-width: 767px');
 	let sidebarOpen = $state(true);

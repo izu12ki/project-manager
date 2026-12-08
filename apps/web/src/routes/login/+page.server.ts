@@ -22,7 +22,7 @@ export const actions: Actions = {
 		const email = String(fd.get('email') ?? '')
 			.trim()
 			.toLowerCase();
-		// ブラウザで作った鍵（withPasswordKeys）。スクリプトの読み込み前に送られると届かない
+		// ブラウザで作った鍵（withPasswordKeys）。画面の JS を通さない送信（プログラムからの POST など）では届かない
 		const passwordKey = fd.get('passwordKey');
 		if (!v.is(PasswordKeySchema, passwordKey)) {
 			return fail(400, { message: NO_PASSWORD_KEY, email });

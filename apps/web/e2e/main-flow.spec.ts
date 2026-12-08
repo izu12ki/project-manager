@@ -12,6 +12,7 @@ import {
 	type Response,
 	type Route
 } from '@playwright/test';
+import { inlineScriptHashes } from '#lib/csp-hash.ts';
 
 // 1x1 の透明 PNG
 /** E2E でアップロードする PDF。ダウンロードしたファイルの中身がこのバイト列と同じか確かめる */
@@ -109,22 +110,6 @@ async function answerUnreadCountLate(page: Page) {
 		await page.unroute('**/getUnreadCount', count);
 		await page.unroute('**/readIssueNotifications', markRead);
 	};
-}
-
-/** スクリプトの読み込み前（ハイドレーション前）に入力しても、読み込み後に入力が消えずにログインできる */
-async function loginBeforeHydration(page: Page, email: string) {
-	const restore = await slowDown(page, '**/_app/immutable/**/*.js', 1000);
-	await page.goto('/login', { waitUntil: 'domcontentloaded' });
-	await page.getByLabel('メールアドレス').fill(email);
-	await page.getByLabel('パスワード').fill(PW);
-	// 読み込み前に送ると鍵が付かないので、送信ボタンは押せない
-	await expect(page.getByRole('button', { name: 'ログイン' })).toBeDisabled();
-	await page.waitForLoadState('networkidle');
-	await restore();
-	await expect(page.getByLabel('メールアドレス')).toHaveValue(email);
-	await expect(page.getByLabel('パスワード')).toHaveValue(PW);
-	await page.getByRole('button', { name: 'ログイン' }).click();
-	await expect(page).toHaveURL(HOME);
 }
 
 /**
@@ -283,14 +268,35 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await watchProblems(page.context(), problems);
 
 	// 1. 初期セットアップ
-	// CSP: スクリプトは自サイトと nonce 付きのものだけ。ほかのサイトのフレームには埋め込ませない
-	const loginRes = await page.request.get('/login');
-	const csp = loginRes.headers()['content-security-policy'];
-	expect(csp).toMatch(/script-src 'self' 'nonce-[^']+'/);
-	expect(csp).toContain("frame-ancestors 'none'");
-	expect(loginRes.headers()['x-content-type-options']).toBe('nosniff');
-	await page.goto('/login');
+	// 画面を直接開くと、Worker ではなく静的な枠が返る。枠のヘッダー（_headers）: ほかのサイトのフレームには埋め込ませず、
+	// 種類の推測をさせず、ブラウザに保存させない（ログアウトの後の「戻る」で枠を取り直させる）。
+	// CSP が frame-ancestors だけなので、Worker が描いた画面（SvelteKit の CSP が付く）ではない
+	const loginRes = await page.goto('/login');
+	expect(loginRes?.headers()['content-security-policy']).toBe("frame-ancestors 'none'");
+	expect(loginRes?.headers()['x-content-type-options']).toBe('nosniff');
+	expect(loginRes?.headers()['cache-control']).toBe('no-store');
+	// 枠の <meta> の CSP: スクリプトは自サイトと、ハッシュで許したインラインのもの（SvelteKit の起動スクリプトと
+	// app.html のテーマ・文字の大きさのスクリプト）だけ。'unsafe-inline' では許さない
+	const metaCsp = await page
+		.locator('meta[http-equiv="content-security-policy"]')
+		.getAttribute('content');
+	const scriptSrc = metaCsp?.split(';').find((d) => d.trim().startsWith('script-src '));
+	expect(scriptSrc).toContain("script-src 'self'");
+	expect(scriptSrc).toContain("'sha256-");
+	expect(scriptSrc).not.toContain("'unsafe-inline'");
+	for (const hash of inlineScriptHashes(
+		await readFile(new URL('../src/app.html', import.meta.url), 'utf8')
+	)) {
+		expect(scriptSrc).toContain(hash);
+	}
+	// Worker が画面の URL に答えたとき（Sec-Fetch-Mode を送らない読み込み。page.request もそう）は、SvelteKit の
+	// CSP のヘッダーが付き、フレームへの埋め込みもそこで断る
+	expect((await page.request.get('/login')).headers()['content-security-policy']).toContain(
+		"frame-ancestors 'none'"
+	);
+	// 読み込み中の表示（app.html）は、画面を描いたら消える
 	await expect(page).toHaveURL(/\/setup/);
+	await expect(page.locator('#boot-progress')).toHaveCount(0);
 	await page.getByLabel('名前').fill('管理者');
 	await page.getByLabel('メールアドレス').fill('admin@example.com');
 	await page.getByLabel('パスワード').fill(PW);
@@ -558,6 +564,13 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('パスワード').fill(PW);
 	await page.getByRole('button', { name: 'ログイン' }).click();
 	await expect(page).toHaveURL(/\/projects\/ACME\/board$/);
+	// ログインしていても、画面を直接開いたときの HTML は静的な枠で、Worker に来ない（CSP が _headers の
+	// frame-ancestors だけ。Worker が描いた画面なら SvelteKit の CSP になる）。データはブラウザが取って描く
+	for (const path of ['/projects/ACME', '/projects/ACME/issues/1', '/projects/ACME/board']) {
+		const res = await page.goto(path);
+		expect(res?.headers()['content-security-policy']).toBe("frame-ancestors 'none'");
+		await expect(page.getByTestId('user-menu-trigger')).toBeVisible();
+	}
 	await logout(page);
 
 	// 6. メンバーが登録し、ゲストを担当者にする
@@ -853,7 +866,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page.locator('.days [data-date]').first()).toHaveAttribute('data-date', jstDay(1));
 	// ログアウトの後に「戻る」を押しても、ログイン中の画面をブラウザのキャッシュから出さず、ログイン画面にする
 	await page.goto('/projects/ACME');
-	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない（サイドバーはサーバーで描いた件数）
+	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない（サイドバーはレイアウトのデータで届いた件数）
 	await expect(page.getByRole('link', { name: /ウォッチ中/ })).toBeVisible();
 	await expect(page.getByTestId('watch-unread-badge')).toBeHidden();
 	await logout(page);
@@ -861,7 +874,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME$/);
 
 	// 7. ゲストがカンバンで進行中へ移動
-	await loginBeforeHydration(page, 'guest@example.com');
+	await login(page, 'guest@example.com');
 
 	// 7a. ゲストに「担当」と「メンション」の 2 件が届いている
 	const badge = page.getByTestId('unread-badge');
@@ -1100,10 +1113,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(sheet2.getByLabel('開始日')).toHaveValue(jstDay(4));
 	// 別のタブで優先度を変えても、シートは古い優先度のまま
 	const other = await page.context().newPage();
-	// ハイドレーション前に選んだ値は描画で戻されるので、ハイドレーション後にブラウザが取るコメントを待ってから選ぶ
-	const otherReady = other.waitForResponse((r) => r.url().includes('/getComments'));
 	await other.goto('/projects/ACME/issues/2');
-	await otherReady;
 	await other.getByLabel('優先度').selectOption({ label: '緊急' });
 	await other.getByRole('button', { name: '保存' }).click();
 	await expect(other.getByText('保存しました')).toBeVisible();
@@ -1649,8 +1659,10 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(viewerPage.getByRole('link', { name: '子課題を追加' })).toHaveCount(0);
 	await expect(viewerPage.getByLabel('ステータス')).toBeDisabled();
 	await expect(viewerPage.getByRole('button', { name: 'ウォッチする' })).toBeDisabled();
-	// URL を直接開いても起票画面は出ない
-	expect((await viewerPage.goto('/projects/ACME/issues/new'))?.status()).toBe(404);
+	// URL を直接開いても起票画面は出ない。直接開いた応答はいつも静的な枠（200）なので、描いた画面で確かめる
+	await viewerPage.goto('/projects/ACME/issues/new');
+	await expect(viewerPage.getByRole('heading', { name: '404' })).toBeVisible();
+	await expect(viewerPage.getByLabel('タイトル')).toHaveCount(0);
 	// アカウント設定も変えられない（共用のパスワードを変えて他の人を締め出させない）
 	await viewerPage.goto('/account');
 	await expect(viewerPage.getByText('このアカウントは閲覧専用のため')).toBeVisible();

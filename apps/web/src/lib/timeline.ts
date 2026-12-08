@@ -241,22 +241,6 @@ export interface IssueGroup<T> {
 	items: T[];
 }
 
-/**
- * 先頭から n 件の課題までのグループ。途中で切れたグループも件数（done・total）は元のまま。
- * n 件以下なら groups をそのまま返す
- */
-export function firstRows<T>(groups: IssueGroup<T>[], n: number): IssueGroup<T>[] {
-	if (groups.reduce((sum, g) => sum + g.items.length, 0) <= n) return groups;
-	const out: IssueGroup<T>[] = [];
-	let left = n;
-	for (const g of groups) {
-		if (left <= 0) break;
-		out.push(g.items.length <= left ? g : { ...g, items: g.items.slice(0, left) });
-		left -= g.items.length;
-	}
-	return out;
-}
-
 const byStart = (a: TimelineIssue, b: TimelineIssue) => {
 	const x = a.startDate ?? a.dueDate ?? '';
 	const y = b.startDate ?? b.dueDate ?? '';

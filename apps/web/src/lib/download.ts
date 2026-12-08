@@ -24,7 +24,10 @@ export function downloadFile(parts: BlobPart[], filename: string, type: string):
  * 同じ名前の downloadFile は、ブラウザで作った中身を渡す別の用途（CSV 出力）で既に使われている
  */
 export async function downloadUrl(url: string, filename: string): Promise<void> {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error(`download failed: ${res.status}`);
+	// リダイレクトは受け付けない。セッションが切れていると、サーバーはログイン画面へ 303 で移し、
+	// fetch は追いかけて 200 の HTML（ログイン画面）を受け取る。ok だけ見ると、それがファイルとして保存される。
+	// `+server.ts` は移さないので、移されたら失敗として扱う
+	const res = await fetch(url, { redirect: 'error' });
+	if (!res.ok || res.redirected) throw new Error(`download failed: ${res.status}`);
 	downloadFile([await res.blob()], filename, res.headers.get('content-type') ?? '');
 }

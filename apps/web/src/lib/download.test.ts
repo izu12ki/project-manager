@@ -37,10 +37,20 @@ describe('downloadFile', () => {
 			.mockResolvedValueOnce(new Response('nope', { status: 404 }));
 		vi.stubGlobal('fetch', fetchMock);
 		await downloadUrl('/projects/ACME/attachments/x', 'a.pdf');
-		expect(fetchMock).toHaveBeenCalledWith('/projects/ACME/attachments/x');
+		expect(fetchMock).toHaveBeenCalledWith('/projects/ACME/attachments/x', { redirect: 'error' });
 		expect(anchor).toMatchObject({ href: 'blob:y', download: 'a.pdf' });
 		expect(anchor.click).toHaveBeenCalledOnce();
 		await expect(downloadUrl('/projects/ACME/attachments/x', 'a.pdf')).rejects.toThrow();
 		expect(anchor.click).toHaveBeenCalledOnce();
+	});
+
+	it('downloadUrl はリダイレクトされた応答（ログイン画面）を保存せず throw する', async () => {
+		const anchor = { href: '', download: '', click: vi.fn() };
+		vi.stubGlobal('document', { createElement: vi.fn(() => anchor) });
+		const res = new Response('<html>login</html>');
+		Object.defineProperty(res, 'redirected', { value: true });
+		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
+		await expect(downloadUrl('/projects/ACME/attachments/x', 'a.pdf')).rejects.toThrow();
+		expect(anchor.click).not.toHaveBeenCalled();
 	});
 });

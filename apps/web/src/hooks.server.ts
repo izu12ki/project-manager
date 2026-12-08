@@ -13,6 +13,7 @@ import { createReadBatcher } from '#lib/server/db/read-batch.ts';
 import '#lib/server/services/issue-detail.ts';
 import '#lib/server/services/issue-list.ts';
 import '#lib/server/services/notifications.ts';
+import { loginUrlFor } from '#lib/login-url.ts';
 import { readEnv } from '#lib/server/env.ts';
 import { publicErrorBody } from '#lib/server/errors.ts';
 import { createMailer } from '#lib/server/mailer/index.ts';
@@ -132,7 +133,7 @@ const app: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 	if (!event.locals.user && !PUBLIC_PATHS.some((r) => r.test(path))) {
 		if (event.isDataRequest || event.isRemoteRequest) return signedOut(authHeaders);
-		redirect(303, `/login?redirectTo=${encodeURIComponent(path + event.url.search)}`);
+		redirect(303, loginUrlFor(event.url));
 	}
 	if (!isAllowedAuthRequest(event.request.method, path)) error(404, 'Not found');
 

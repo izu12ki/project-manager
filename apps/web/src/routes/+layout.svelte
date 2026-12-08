@@ -5,6 +5,7 @@
 	import { page } from '$app/state';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronRight, PanelLeft } from '@lucide/svelte';
+	import { goToLogin } from '#lib/login-url.ts';
 	import AppSidebar from '#lib/components/AppSidebar.svelte';
 	import NavProgress from '#lib/components/NavProgress.svelte';
 	import TactLogo from '#lib/components/TactLogo.svelte';
@@ -21,11 +22,12 @@
 	afterNavigate(() => (mobileOpen = false));
 
 	// 開いたままの画面で、セッション切れ（別のタブでのログアウト・無効化・期限切れ）に画面の関数の読み込みで
-	// 気づくと、サーバーは 401 を返す（hooks.server.ts）。ページごと読み込み直し、サーバーにログイン画面へ転送させる。
+	// 気づくと、サーバーは 401 を返す（hooks.server.ts）。同じ URL を読み込み直すと静的な枠がまた返るので、
+	// ログイン画面へ直接移る（`replace` なので、戻るボタンで同じ画面に戻って閉じ込められない）。
 	// その間、残っているログイン中の人のデータでサイドバーを出さない
 	const signedOut = $derived(page.status === 401);
 	$effect(() => {
-		if (signedOut) location.href = page.url.href;
+		if (signedOut) goToLogin();
 	});
 
 	// load のデータ取得後（DOM 更新直前）に呼ばれる。ただし描画中に取得する（remote functions の query を

@@ -530,6 +530,20 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fissues%2F1$/);
 	await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
 	await expect(page.getByTestId('user-menu-trigger')).toBeHidden();
+	// ログインしていない人がブックマークから開く: 読み込み直しを繰り返さず、ログイン画面に 1 回で着く。
+	// 戻るボタンでボードに戻って（またログイン画面へ飛ばされて）閉じ込められないよう、移動は replace にしている
+	await page.goto('/projects/ACME/board');
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fboard$/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fissues%2F1$/);
+	// ログインすると、ブックマークした画面へ戻る
+	await page.goto('/projects/ACME/board');
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fboard$/);
+	await page.getByLabel('メールアドレス').fill('admin@example.com');
+	await page.getByLabel('パスワード').fill(PW);
+	await page.getByRole('button', { name: 'ログイン' }).click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/board$/);
+	await logout(page);
 
 	// 6. メンバーが登録し、ゲストを担当者にする
 	await acceptInvite(page, memberUrl, '開発 花子');

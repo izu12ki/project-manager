@@ -404,7 +404,8 @@ export const issueAssignee = sqliteTable(
 
 /**
  * 課題のウォッチ（Backlog のウォッチ）。通知は出さず、「ウォッチ中」の一覧（services/watches.ts）で未読を知らせる。
- * unread は issue の UPDATE のトリガー（drizzle/*_watch/migration.sql）が立て、課題を開いたとき（markIssueRead）と、
+ * unread は issue の UPDATE のトリガー（drizzle/*_watch/migration.sql。削除した課題・アーカイブしたプロジェクトの課題では
+ * 立てない形に drizzle/*_unread_counter/migration.sql で作り直した）が立て、課題を開いたとき（markIssueRead）と、
  * 自分で課題を書き込んだとき（同じ batch の clearOwnWatchUnread）に外す。issue テーブルを作り直すとトリガーが消えるので、
  * 作り直すマイグレーションではトリガーも作り直すこと（db/watch-trigger.test.ts が確かめる）。
  * unread の条件は `sql\`${watch.unread} = 1\`` のリテラルで書く（バインド変数だと SQLite は部分索引 watch_unread_idx を使えない）

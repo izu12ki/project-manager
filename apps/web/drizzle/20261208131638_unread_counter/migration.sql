@@ -95,10 +95,12 @@ BEGIN
 	UPDATE `watch` SET `unread` = 0
 	WHERE `unread` = 1 AND `issue_id` IN (SELECT `id` FROM `issue` WHERE `project_id` = new.`id`);
 END;--> statement-breakpoint
--- 削除の UPDATE ではウォッチを未読にしない（unread_issue_deleted との実行順に頼らないため）
+-- 削除した課題・アーカイブしたプロジェクトの課題ではウォッチを未読にしない。削除の UPDATE は unread_issue_deleted との
+-- 実行順に頼らないため。アーカイブしたプロジェクトの課題も、参加者を外すと担当者の列が書き換わる（見えない未読を作らない）
 DROP TRIGGER `watch_unread`;--> statement-breakpoint
 CREATE TRIGGER `watch_unread` AFTER UPDATE ON `issue`
 	WHEN new.`deleted_at` IS NULL AND (old.`position` IS new.`position` OR old.`status` IS NOT new.`status`)
+		AND (SELECT `archived_at` FROM `project` WHERE `id` = new.`project_id`) IS NULL
 BEGIN
 	UPDATE `watch` SET `unread` = 1 WHERE `issue_id` = new.`id` AND `unread` = 0;
 END;

@@ -238,6 +238,16 @@ describe('user_unread', () => {
 		expect(await watchRow(a, 'ACME', 1)).toEqual({ unread: false });
 	});
 
+	it('アーカイブしたプロジェクトから担当者を外しても、ほかの人のウォッチは未読にならない', async () => {
+		await createIssue(as(b), 'ACME', { title: 'x', assigneeIds: [b.id] });
+		await watchIssue(as(a), 'ACME', 1);
+		await setProjectArchived(as(admin), 'ACME', true);
+		// 外すと担当者の列が書き換わる（課題の UPDATE）
+		await removeMember(as(admin), 'ACME', b.id);
+		await expectConsistent({});
+		expect(await watchRow(a, 'ACME', 1)).toEqual({ unread: false });
+	});
+
 	async function projectId(key: string) {
 		const [row] = await db.select({ id: project.id }).from(project).where(eq(project.key, key));
 		return row.id;

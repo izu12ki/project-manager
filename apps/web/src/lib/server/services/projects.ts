@@ -1,6 +1,7 @@
-import { and, asc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
 import { inList } from '../db/limits';
+import { unionAll } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
 import { authorize } from '../authz';
@@ -249,24 +250,19 @@ export async function removeMember(ctx: AppContext, key: string, userId: string)
 
 /** 担当者にできる人（有効な管理者と参加者）。batch にも入れられる */
 export function assignableUsersQuery(db: DB, of: ProjectCond) {
+	// 「管理者または参加者」を OR で書くと、SQLite はユーザー表を全件読む（ユーザーの数だけ D1 の読み取りが増える）。
+	// 参加者と管理者（部分索引 user_admin_idx。条件はリテラルで書く）の ID を別々に引いて合わせ、その ID だけを引く
+	const ids = unionAll(
+		db.select({ id: projectMember.userId }).from(projectMember).where(of(projectMember.projectId)),
+		db
+			.select({ id: user.id })
+			.from(user)
+			.where(sql`${user.role} = 'admin'`)
+	);
 	return db
 		.select({ id: user.id, name: user.name, role: user.role })
 		.from(user)
-		.where(
-			and(
-				isNull(user.disabledAt),
-				or(
-					eq(user.role, 'admin'),
-					inList(
-						user.id,
-						db
-							.select({ id: projectMember.userId })
-							.from(projectMember)
-							.where(of(projectMember.projectId))
-					)
-				)
-			)
-		)
+		.where(and(isNull(user.disabledAt), inList(user.id, ids)))
 		.orderBy(asc(user.name));
 }
 

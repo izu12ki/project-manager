@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAuth, resetPasswordEmail } from './auth';
+import { createAuth, resetPasswordEmail, resetPasswordUrl } from './auth';
 import { eq } from 'drizzle-orm';
 import { account, verification } from './db/schema';
 import { PASSWORD_HASH_PREFIX } from './password';
@@ -71,7 +71,14 @@ describe('createAuth', () => {
 		await new Promise((r) => setTimeout(r, 10));
 		expect(base.sent).toHaveLength(1);
 		expect(base.sent[0].to).toBe(member.email);
-		expect(base.sent[0].text).toContain('/api/auth/reset-password/');
+		expect(base.sent[0].text).toContain('/reset-password?token=');
+		expect(base.sent[0].text).not.toContain('/api/auth/');
+	});
+
+	it('resetPasswordUrl はトークンを URL エンコードして画面へのリンクにする', () => {
+		expect(resetPasswordUrl('http://localhost:4173', 'a b')).toBe(
+			'http://localhost:4173/reset-password?token=a%20b'
+		);
 	});
 
 	it('旧形式（better-auth の既定の scrypt）のハッシュの人は鍵でログインできない（再設定が要る）', async () => {
@@ -97,7 +104,7 @@ describe('createAuth', () => {
 				body: { email: 'a@example.com', redirectTo: 'http://localhost:5173/reset-password' }
 			});
 			await new Promise((r) => setTimeout(r, 10));
-			const token = base.sent[0].text.match(/\/api\/auth\/reset-password\/([^?\s]+)/)?.[1];
+			const token = base.sent[0].text.match(/\/reset-password\?token=([^\s&]+)/)?.[1];
 			if (!token) throw new Error('reset token not found in mail');
 			return { auth, token, db };
 		}

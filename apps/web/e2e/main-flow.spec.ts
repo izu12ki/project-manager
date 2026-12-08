@@ -1663,13 +1663,6 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	});
 	expect(renamed.status()).toBe(404);
 	await stale.close();
-	// パスワード再設定メールのリンクは better-auth に届く（不正なトークンはエラー付きで転送される）
-	const resetLink = await page.request.get(
-		'/api/auth/reset-password/invalid-token?callbackURL=%2Freset-password',
-		{ maxRedirects: 0 }
-	);
-	expect(resetLink.status()).toBe(302);
-	expect(resetLink.headers()['location']).toContain('INVALID_TOKEN');
 	// パスワードは変わっていない
 	const viewerAgain = await browser.newPage({ baseURL });
 	await watchProblems(viewerAgain.context(), problems);
@@ -2074,6 +2067,11 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('パスワード', { exact: true }).fill('reset-password-1');
 	await page.getByRole('button', { name: 'パスワードを再設定' }).click();
 	await expect(page).toHaveURL(/\/login$/);
+	await login(page, 'member@example.com', 'reset-password-1');
+	// 不正なトークンのリンクは、無効だとわかる表示になる
+	await logout(page);
+	await page.goto('/reset-password?token=invalid');
+	await expect(page.getByText('リンクが無効か期限切れです')).toBeVisible();
 	await login(page, 'member@example.com', 'reset-password-1');
 
 	// 16. パスワード変更で現在のパスワードを 5 回間違えると、しばらく試せない（盗んだセッションでの総当たり対策）

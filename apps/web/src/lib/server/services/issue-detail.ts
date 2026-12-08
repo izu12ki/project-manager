@@ -4,7 +4,8 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { cachedRead } from '../db/cached-read';
-import { issue, user, watch } from '../db/schema';
+import { can } from '../authz';
+import { issue, notification, user, watch } from '../db/schema';
 import { AppError } from '../errors';
 import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
 import { categoriesQuery, issueTypesQuery, milestonesQuery, statusesQuery } from './issue-fields';
@@ -16,6 +17,7 @@ import {
 	projectAccessRead,
 	type ProjectCond
 } from './project-access';
+import { toUnreadCounts, unreadCountsRead } from './notifications';
 import { assignableUsersQuery } from './projects';
 
 const parent = alias(issue, 'parent');
@@ -119,6 +121,32 @@ function watchingQuery(
 		);
 }
 
+/** この課題に自分宛ての未読の通知があるか（あれば 1 行）。部分索引 notification_user_issue_unread_idx で引く */
+function unreadNotificationQuery(
+	db: DB,
+	of: ProjectCond,
+	number: number | Placeholder,
+	actorId: string | Placeholder
+) {
+	return db
+		.select({ unread: sql<number>`1`.as('unread_notification') })
+		.from(notification)
+		.where(
+			and(
+				eq(notification.userId, actorId),
+				inList(
+					notification.issueId,
+					db
+						.select({ id: self.id })
+						.from(self)
+						.where(and(of(self.projectId), eq(self.number, number)))
+				),
+				isNull(notification.readAt)
+			)
+		)
+		.limit(1);
+}
+
 // 組み立てを使い回す（db/cached-read.ts）
 const byKeyAndNumber = <Q>(query: (db: DB, of: ProjectCond, number: Placeholder) => Q) => {
 	const read = cachedRead(['key', 'number'], (db, p) => query(db, ofProject(db, p.key), p.number));
@@ -130,6 +158,9 @@ const childrenOf = byKeyAndNumber(childrenQuery);
 const peopleOf = byKeyAndNumber(peopleQuery);
 const watchingRead = cachedRead(['key', 'number', 'actorId'], (db, p) =>
 	watchingQuery(db, ofProject(db, p.key), p.number, p.actorId)
+);
+const unreadNotificationRead = cachedRead(['key', 'number', 'actorId'], (db, p) =>
+	unreadNotificationQuery(db, ofProject(db, p.key), p.number, p.actorId)
 );
 const assignableOf = cachedByKey(assignableUsersQuery);
 const statusesOf = cachedByKey(statusesQuery);
@@ -157,7 +188,9 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		milestones,
 		people,
 		watching,
-		customFields
+		customFields,
+		unreadNotification,
+		[counts]
 	] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		issueRowRead(db, key, number),
@@ -169,7 +202,9 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		milestonesOf(db, key),
 		peopleOf(db, key, number),
 		watchingRead(db, { key, number, actorId: ctx.actor.id }),
-		customFieldsOf(db, key)
+		customFieldsOf(db, key),
+		unreadNotificationRead(db, { key, number, actorId: ctx.actor.id }),
+		unreadCountsRead(db, { actorId: ctx.actor.id })
 	]);
 
 	const project = checkProjectAccess(ctx, access);
@@ -211,6 +246,15 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		milestones,
 		customFields: customFields.map(toCustomFieldDef),
 		/** 自分がこの課題をウォッチしているか */
-		watching: watching.length > 0
+		watching: watching.length > 0,
+		/**
+		 * 開いたときに既読にするものがあるか（この課題の自分宛ての未読の通知か、自分のウォッチの未読）。
+		 * 閲覧者は既読にできないので常に false（画面は既読のリクエストを送らない）
+		 */
+		unread:
+			can(ctx.actor, 'notification:read') &&
+			(unreadNotification.length > 0 || watching.some((w) => w.unread)),
+		/** サイドバーの未読数。既読にするものがないときは、画面はこれでサイドバーを更新する（取り直さない） */
+		unreadCounts: toUnreadCounts(counts)
 	};
 }

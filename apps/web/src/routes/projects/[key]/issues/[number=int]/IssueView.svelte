@@ -83,6 +83,7 @@
 		setWatching,
 		updateComment
 	} from './issue.remote';
+	import { getUnreadCount } from '#lib/notifications.remote.ts';
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
 
@@ -103,14 +104,24 @@
 	let saves = $state(0);
 	const save = $derived(saveIssue.for(`${projectKey}-${number}-${saves}`));
 	const post = $derived(postComment.for(`${projectKey}-${number}`));
-	// 開いた課題についての自分宛て未読を既読にする
-	// コマンドの内部状態を依存に含めないよう、課題が変わったときだけ走らせる
-	$effect(() => {
-		const { key, number } = ref;
-		untrack(() => void readIssueNotifications({ key, number }).catch(() => {}));
-	});
 	// query は分けておき、コメントの更新では課題側を取り直さない
 	const detailQuery = $derived(getIssueDetail(ref));
+	// 開いた課題に自分宛ての未読（通知・ウォッチ）があれば既読にする（サイドバーの未読数はコマンドが取り直す）。
+	// なければリクエストを送らず、詳細と一緒に届いた未読数でサイドバーを更新する。
+	// 課題ごとに 1 回だけ。今の課題の query の値で決め（前の課題の値で決めない）、
+	// コマンドや未読数の状態を依存に含めない
+	let readChecked: object | undefined;
+	$effect(() => {
+		const q = detailQuery;
+		const loaded = q.current;
+		if (!loaded || readChecked === q) return;
+		readChecked = q;
+		const { key, number } = ref;
+		untrack(() => {
+			if (loaded.unread) void readIssueNotifications({ key, number }).catch(() => {});
+			else getUnreadCount().set(loaded.unreadCounts);
+		});
+	});
 	// コメント・編集履歴・添付はサーバーの描画では取らず、ブラウザから別のリクエストで取る。
 	// コメントの Markdown の変換と描画は件数に比例して重く、1 回のリクエストにまとめると
 	// Workers Free の CPU 時間（10ms）を超えやすいため。

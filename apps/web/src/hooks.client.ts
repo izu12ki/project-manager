@@ -23,4 +23,9 @@ export const init: ClientInit = () => {
 		}
 		return res;
 	};
+	// bfcache から復元された画面は、ログアウト後でもセッションを確かめずにそのまま出る。
+	// 読み込み直して、セッションがなければログイン画面へ行かせる
+	window.addEventListener('pageshow', (e) => {
+		if (e.persisted) location.reload();
+	});
 };

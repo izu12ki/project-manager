@@ -15,6 +15,8 @@
 	} from '@lucide/svelte';
 	import { ROLE_LABEL, colorFor } from '#lib/labels.ts';
 	import { getUnreadCount } from '#lib/notifications.remote.ts';
+	import { logout } from '#lib/logout.ts';
+	import { toast } from '#lib/toast.svelte.ts';
 	import ProjectIcon from './ProjectIcon.svelte';
 	import TactLogo from './TactLogo.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
@@ -37,6 +39,14 @@
 		inert?: boolean;
 		mobileOpen?: boolean;
 	} = $props();
+
+	async function signOut() {
+		try {
+			await logout();
+		} catch {
+			toast.error('ログアウトできませんでした');
+		}
+	}
 
 	let menuOpen = $state(false);
 	let footer = $state<HTMLElement>();
@@ -170,11 +180,9 @@
 				<a href="/account" class="item row">
 					<CircleUser size={16} class="muted-icon" />アカウント
 				</a>
-				<form method="POST" action="/logout" style="margin: 0">
-					<button type="submit" class="item row">
-						<LogOut size={16} class="muted-icon" />ログアウト
-					</button>
-				</form>
+				<button type="button" class="item row" onclick={signOut}>
+					<LogOut size={16} class="muted-icon" />ログアウト
+				</button>
 			</div>
 		{/if}
 		<button

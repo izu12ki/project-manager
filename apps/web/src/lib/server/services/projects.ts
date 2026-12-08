@@ -1,6 +1,5 @@
 import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
-import { inList } from '../db/limits';
 import { union } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';

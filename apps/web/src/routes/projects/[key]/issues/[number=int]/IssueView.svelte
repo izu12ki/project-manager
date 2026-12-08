@@ -71,6 +71,7 @@
 	} from '#lib/custom-fields.ts';
 	import { toggleReactionIn } from '#lib/reactions.ts';
 	import { toast } from '#lib/toast.svelte.ts';
+	import { downloadUrl } from '#lib/download.ts';
 	import {
 		getAttachments,
 		getChanges,
@@ -392,6 +393,14 @@
 			);
 		} catch {
 			failed();
+		}
+	}
+
+	async function downloadAttachment(a: { url: string; filename: string }) {
+		try {
+			await downloadUrl(a.url, a.filename);
+		} catch {
+			toast.error('ダウンロードできませんでした');
 		}
 	}
 
@@ -838,14 +847,15 @@
 				<ul>
 					{#each attachments as a (a.id)}
 						<li>
-							<a
-								href={a.url}
-								target={a.isImage ? '_blank' : undefined}
-								rel="noopener"
-								download={a.isImage ? undefined : a.filename}
-							>
-								{a.filename}
-							</a>
+							{#if a.isImage}
+								<!-- 新しいタブで開くと、直接開くのと同じく添付の表示画面が出る -->
+								<a href={a.url} target="_blank" rel="noopener">{a.filename}</a>
+							{:else}
+								<!-- `<a href download>` は使わない。リンクを押すのは直接開くのと同じ扱いで、静的な枠が保存されるおそれがある -->
+								<button type="button" class="link-btn" onclick={() => downloadAttachment(a)}>
+									{a.filename}
+								</button>
+							{/if}
 							<span class="text-xs text-muted-foreground">
 								{formatBytes(a.size)} · {a.uploaderName} · {formatDateTime(a.createdAt)}
 							</span>
@@ -1414,7 +1424,21 @@
 		gap: 4px 12px;
 		min-width: 0;
 	}
-	.attachments li a {
+	.attachments li a,
+	.attachments li .link-btn {
 		overflow-wrap: anywhere;
+	}
+	/* ダウンロードのボタン。リンクと同じ見た目にする */
+	.link-btn {
+		padding: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		text-align: left;
+		color: inherit;
+		cursor: pointer;
+	}
+	.link-btn:hover {
+		text-decoration: underline;
 	}
 </style>

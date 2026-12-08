@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { downloadFile } from '#lib/download.ts';
+import { downloadFile, downloadUrl } from '#lib/download.ts';
 
 describe('downloadFile', () => {
 	afterEach(() => {
@@ -22,5 +22,25 @@ describe('downloadFile', () => {
 		expect(revoke).not.toHaveBeenCalled();
 		vi.advanceTimersByTime(1);
 		expect(revoke).toHaveBeenCalledWith('blob:x');
+	});
+
+	it('downloadUrl は fetch した中身を保存させ、ok でなければ throw する', async () => {
+		const anchor = { href: '', download: '', click: vi.fn() };
+		vi.stubGlobal('document', { createElement: vi.fn(() => anchor) });
+		vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:y');
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response('abc', { headers: { 'content-type': 'application/octet-stream' } })
+			)
+			.mockResolvedValueOnce(new Response('nope', { status: 404 }));
+		vi.stubGlobal('fetch', fetchMock);
+		await downloadUrl('/projects/ACME/attachments/x', 'a.pdf');
+		expect(fetchMock).toHaveBeenCalledWith('/projects/ACME/attachments/x');
+		expect(anchor).toMatchObject({ href: 'blob:y', download: 'a.pdf' });
+		expect(anchor.click).toHaveBeenCalledOnce();
+		await expect(downloadUrl('/projects/ACME/attachments/x', 'a.pdf')).rejects.toThrow();
+		expect(anchor.click).toHaveBeenCalledOnce();
 	});
 });

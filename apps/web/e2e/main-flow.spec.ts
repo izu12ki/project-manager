@@ -14,6 +14,8 @@ import {
 } from '@playwright/test';
 
 // 1x1 の透明 PNG
+/** E2E でアップロードする PDF。ダウンロードしたファイルの中身がこのバイト列と同じか確かめる */
+const SPEC_PDF = Buffer.from('%PDF-1.4\n%%EOF\n');
 const PNG = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
 	'base64'
@@ -479,6 +481,19 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(
 		page.getByRole('region', { name: '添付ファイル' }).getByRole('link', { name: 'screen.png' })
 	).toBeVisible();
+	// 画像は新しいタブで開き、直接開いたときの表示画面（画像と同じ URL）が出る
+	const [imageTab] = await Promise.all([
+		page.context().waitForEvent('page'),
+		page
+			.getByRole('region', { name: '添付ファイル' })
+			.getByRole('link', { name: 'screen.png' })
+			.click()
+	]);
+	await expect(imageTab).toHaveURL(/\/projects\/ACME\/attachments\/[0-9a-f-]{36}$/);
+	const imageOnTab = imageTab.locator('img[alt="screen.png"]');
+	await expect(imageOnTab).toBeVisible();
+	await expect.poll(() => imageOnTab.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+	await imageTab.close();
 
 	// 5b. 添付 API: アップロード → 配信ヘッダ（HTML は必ずダウンロード）→ 存在しない ID は 404
 	const up = await page.request.post('/projects/ACME/attachments', {
@@ -734,7 +749,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByTestId('attach-input').setInputFiles({
 		name: 'spec.pdf',
 		mimeType: 'application/pdf',
-		buffer: Buffer.from('%PDF-1.4\n%%EOF\n')
+		buffer: SPEC_PDF
 	});
 	await expect(mentionBody.locator('.upload-placeholder')).toHaveText('アップロード中: spec.pdf');
 	await expect(page.getByRole('button', { name: 'Markdown ソースのまま編集' })).toBeDisabled();
@@ -756,9 +771,29 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('button', { name: '起票する' }).first().click();
 	await expect(page.getByRole('heading', { name: 'トップページ改修' })).toBeVisible();
 	await expect(page.locator('.markdown img[alt="drop.png"]')).toBeVisible();
+	const attachmentsRegion = page.getByRole('region', { name: '添付ファイル' });
+	// 画像以外は、リンクではなくボタンで JS からダウンロードする（直接開く扱いだと静的な枠が保存されうる）
 	await expect(
-		page.getByRole('region', { name: '添付ファイル' }).getByRole('link', { name: 'spec.pdf' })
+		attachmentsRegion.getByRole('button', { name: 'spec.pdf', exact: true })
 	).toBeVisible();
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		attachmentsRegion.getByRole('button', { name: 'spec.pdf', exact: true }).click()
+	]);
+	expect(download.suggestedFilename()).toBe('spec.pdf');
+	expect(await readFile((await download.path())!)).toEqual(SPEC_PDF);
+	// リンクを直接開く（新しいタブ・Slack に貼ったリンクなど）と、ファイル名とダウンロードのボタンの画面が出る
+	const pdfHref = await page.locator('.markdown a', { hasText: 'spec.pdf' }).getAttribute('href');
+	expect(pdfHref).toMatch(/^\/projects\/ACME\/attachments\/[0-9a-f-]{36}$/);
+	await page.goto(pdfHref!);
+	await expect(page.getByRole('heading', { name: 'spec.pdf' })).toBeVisible();
+	const [direct] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('button', { name: 'ダウンロード' }).click()
+	]);
+	expect(direct.suggestedFilename()).toBe('spec.pdf');
+	expect(await readFile((await direct.path())!)).toEqual(SPEC_PDF);
+	await page.goBack();
 
 	// 課題詳細にはプロジェクトのタブがないので、一覧から入る
 	await page.goto('/projects/ACME');
@@ -983,14 +1018,14 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await commentToggle.click();
 	await expect(commentToggle).toHaveAttribute('aria-pressed', 'false');
 	const attachmentList = page.getByRole('region', { name: '添付ファイル' });
-	await expect(attachmentList.getByRole('link', { name: 'spec.pdf' })).toBeVisible();
+	await expect(attachmentList.getByRole('button', { name: 'spec.pdf', exact: true })).toBeVisible();
 
 	// 8b. 自分の添付を削除できる
 	await attachmentList.getByRole('button', { name: 'spec.pdf を削除' }).click();
 	const deleteDialog = page.getByRole('alertdialog', { name: '添付ファイルの削除' });
 	await expect(deleteDialog).toContainText('「spec.pdf」を削除してよろしいですか？');
 	await deleteDialog.getByRole('button', { name: '添付ファイルを削除する' }).click();
-	await expect(attachmentList.getByRole('link', { name: 'spec.pdf' })).toBeHidden();
+	await expect(attachmentList.getByRole('button', { name: 'spec.pdf', exact: true })).toBeHidden();
 
 	// 8c. ゲストは他の人が起票した課題もタイムラインで動かせる
 	await page.goto('/projects/ACME/timeline');

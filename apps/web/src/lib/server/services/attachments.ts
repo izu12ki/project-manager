@@ -162,6 +162,31 @@ export async function openAttachment(ctx: AppContext, id: string) {
 	return { row, body: obj.body };
 }
 
+/**
+ * 添付の表示画面（直接開いたリンク）に要る情報。中身は返さない（R2 には触れない）。
+ * 課題は今のプロジェクトのキーで返す（キーを変えた後も、古いキーのリンクの画面から課題へ行けるように）
+ */
+export async function getAttachmentInfo(ctx: AppContext, id: string) {
+	const { project: p, row } = await findAttachment(ctx, id);
+	let issue: { key: string; number: number } | null = null;
+	if (row.issueId) {
+		const [i] = await ctx.db
+			.select({ number: issueTable.number })
+			.from(issueTable)
+			.where(eq(issueTable.id, row.issueId));
+		if (i) issue = { key: p.key, number: i.number };
+	}
+	return {
+		id: row.id,
+		filename: row.filename,
+		contentType: row.contentType,
+		size: row.size,
+		// 課題に紐付く前（仮置き）でも URL を今のキーで作れるように
+		projectKey: p.key,
+		issue
+	};
+}
+
 export async function deleteAttachment(ctx: AppContext, id: string): Promise<void> {
 	const { project: p, row } = await findAttachment(ctx, id);
 	assertWritable(p);

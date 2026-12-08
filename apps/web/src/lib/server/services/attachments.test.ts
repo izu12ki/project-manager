@@ -9,6 +9,7 @@ import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../t
 import {
 	deleteAttachment,
 	downloadHeaders,
+	getAttachmentInfo,
 	normalizeContentType,
 	openAttachment,
 	purgeStaleUploads,
@@ -193,6 +194,43 @@ describe('attachments: open / delete', () => {
 		store.objects.clear();
 		await expect(openAttachment(as(member), up.id)).rejects.toMatchObject({
 			code: 'not_found'
+		});
+	});
+
+	describe('getAttachmentInfo', () => {
+		it('参加者は名前・種類・サイズと、紐付いた課題の { key, number } を受け取る', async () => {
+			const a = await uploadAttachment(as(member), 'ACME', file('a.pdf', 5, 'application/pdf'));
+			// 本文で参照するまでは仮置き（課題なし）
+			expect(await getAttachmentInfo(as(guest), a.id)).toEqual({
+				id: a.id,
+				filename: 'a.pdf',
+				contentType: 'application/pdf',
+				size: 5,
+				projectKey: 'ACME',
+				issue: null
+			});
+			await createIssue(as(member), 'ACME', { title: 'A', description: `[a](${a.url})` });
+			expect((await getAttachmentInfo(as(guest), a.id)).issue).toEqual({ key: 'ACME', number: 1 });
+		});
+
+		it('プロジェクトのキーを変えた後も、ID だけで引け、課題には今のキーを返す', async () => {
+			const a = await uploadAttachment(as(member), 'ACME', file('a.pdf', 5, 'application/pdf'));
+			await createIssue(as(member), 'ACME', { title: 'A', description: `[a](${a.url})` });
+			await db.update(project).set({ key: 'ACME2' }).where(eq(project.key, 'ACME'));
+			expect((await getAttachmentInfo(as(member), a.id)).issue).toEqual({
+				key: 'ACME2',
+				number: 1
+			});
+		});
+
+		it('参加していない人と、無い ID は not_found', async () => {
+			const a = await uploadAttachment(as(member), 'ACME', file());
+			await expect(getAttachmentInfo(as(outsider), a.id)).rejects.toMatchObject({
+				code: 'not_found'
+			});
+			await expect(getAttachmentInfo(as(member), 'nope')).rejects.toMatchObject({
+				code: 'not_found'
+			});
 		});
 	});
 

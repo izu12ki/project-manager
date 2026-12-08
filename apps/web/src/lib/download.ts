@@ -15,3 +15,16 @@ export function downloadFile(parts: BlobPart[], filename: string, type: string):
 	a.click();
 	setTimeout(() => URL.revokeObjectURL(url), URL_LIFETIME_MS);
 }
+
+/**
+ * URL のファイルを fetch で取って保存させる（添付ファイル）。
+ * `<a href download>` は使わない。リンクを押すのはブラウザの移動（ナビゲーション）で、
+ * 直接開くのと同じく静的な枠（index.html）が返り、枠が保存されるおそれがある。
+ * fetch の `Accept` は `text/html` ではないので、同じ URL の `+server.ts` に届き、中身が返る。
+ * 同じ名前の downloadFile は、ブラウザで作った中身を渡す別の用途（CSV 出力）で既に使われている
+ */
+export async function downloadUrl(url: string, filename: string): Promise<void> {
+	const res = await fetch(url);
+	if (!res.ok) throw new Error(`download failed: ${res.status}`);
+	downloadFile([await res.blob()], filename, res.headers.get('content-type') ?? '');
+}

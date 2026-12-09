@@ -608,6 +608,22 @@ export const userUnread = sqliteTable('user_unread', {
 	watching: integer().notNull().default(0)
 });
 
+/**
+ * プロジェクトごとの担当者の候補（無効化されていない参加者と管理者）。`[{ id, name }]` の JSON で、名前・ID の順。
+ * 画面（課題の詳細・一覧・起票・タイムライン）と REST API のプロジェクトの詳細は、参加者を全員読まずにこの 1 行を読む
+ * （services/assignable-cache.ts）。担当者の検証・通知の受け取り手など書き込みの判断は、元の表を読む。
+ * アプリからは書かない。project_member・project・user のトリガーが、そのプロジェクトの候補を元の表から作り直す
+ * （drizzle/*_project_assignable/migration.sql）。
+ * これらの表を作り直すとトリガーが消えるので、作り直すマイグレーションではトリガーも作り直すこと
+ * （db/project-assignable.test.ts が確かめる）
+ */
+export const projectAssignable = sqliteTable('project_assignable', {
+	projectId: text('project_id')
+		.primaryKey()
+		.references(() => project.id, { onDelete: 'cascade' }),
+	users: text().notNull()
+});
+
 /** Webhook で送る出来事の選択。一括 API の起票・更新はそれぞれ created・updated に含める */
 export const WEBHOOK_EVENTS = ['created', 'updated', 'commented', 'deleted'] as const;
 export type WebhookEventKind = (typeof WEBHOOK_EVENTS)[number];

@@ -34,10 +34,9 @@ import {
 	projectAccessRead,
 	type ProjectCond
 } from './project-access';
-import { assignableUsersQuery } from './projects';
+import { assignableUsersRead, toAssignable } from './assignable-cache';
 
 // 組み立てを使い回す（db/cached-read.ts）
-const assignableOf = cachedByKey(assignableUsersQuery);
 const categoriesOf = cachedByKey(categoriesQuery);
 const milestonesOf = cachedByKey(milestonesQuery);
 const customFieldsOf = cachedByKey(customFieldsQuery);
@@ -166,7 +165,7 @@ export async function getIssueListRows(
 				: onlyStatusFilter(filters)
 					? statusCountQuery(db, ofProject(db, key), filters.statuses)
 					: countQuery(db, where),
-			assignableOf(db, key),
+			assignableUsersRead(db, key),
 			categoriesOf(db, key),
 			milestonesOf(db, key),
 			deletedIssuesOf(db, key)
@@ -178,7 +177,7 @@ export async function getIssueListRows(
 			categoryNames: JSON.parse(categoriesJson) as string[]
 		})),
 		total,
-		assignees,
+		assignees: toAssignable(assignees),
 		categories,
 		milestones,
 		deletedIssues
@@ -195,7 +194,7 @@ export async function getNewIssueRows(ctx: AppContext, key: string, parentNumber
 	const [access, assignable, categories, milestones, parentCandidates, parents, customFields] =
 		await ctx.readBatch([
 			projectAccessRead(ctx, key),
-			assignableOf(db, key),
+			assignableUsersRead(db, key),
 			categoriesOf(db, key),
 			milestonesOf(db, key),
 			parentCandidatesOf(db, key),
@@ -207,7 +206,7 @@ export async function getNewIssueRows(ctx: AppContext, key: string, parentNumber
 	authorize(ctx.actor, 'issue:create');
 	return {
 		project,
-		assignable,
+		assignable: toAssignable(assignable),
 		categories,
 		milestones,
 		parentCandidates,

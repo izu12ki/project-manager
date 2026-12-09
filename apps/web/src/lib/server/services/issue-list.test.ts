@@ -112,7 +112,7 @@ describe('getIssueListRows', () => {
 				categoryNames: i.categories.map((c) => c.name)
 			})),
 			total: issues.length,
-			assignees: await listAssignableUsers(db, p.id),
+			assignees: (await listAssignableUsers(db, p.id)).map(({ id, name }) => ({ id, name })),
 			categories: await listCategories(ctx, 'ACME'),
 			milestones: await listMilestones(ctx, 'ACME'),
 			deletedIssues: await listDeletedIssues(ctx, 'ACME')
@@ -426,7 +426,7 @@ describe('getNewIssueRows', () => {
 		expect(roundTrips(db) - before).toBe(1);
 		expect(rows).toEqual({
 			project: p,
-			assignable: await listAssignableUsers(db, p.id),
+			assignable: (await listAssignableUsers(db, p.id)).map(({ id, name }) => ({ id, name })),
 			categories: await listCategories(ctx, 'ACME'),
 			milestones: await listMilestones(ctx, 'ACME'),
 			parentCandidates: await listParentCandidates(ctx, 'ACME'),

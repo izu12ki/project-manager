@@ -1276,7 +1276,9 @@ describe('issues', () => {
 			const p = await requireProject(as(guest), 'ACME');
 			expect(t.milestones).toEqual(await listMilestones(as(guest), 'ACME'));
 			expect(t.categories).toEqual(await listCategories(as(guest), 'ACME'));
-			expect(t.assignees).toEqual(await listAssignableUsers(db, p.id));
+			expect(t.assignees).toEqual(
+				(await listAssignableUsers(db, p.id)).map(({ id, name }) => ({ id, name }))
+			);
 			expect(t.scheduled.map((i) => i.title)).toEqual(['A']);
 		});
 

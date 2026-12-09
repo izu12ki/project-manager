@@ -90,7 +90,7 @@ describe('getIssueDetailRows', () => {
 		expect(got.categories.map((c) => c.name)).toEqual(['ACME カテゴリー']);
 		expect(got.milestones).toEqual(await listMilestones(ctx, 'ACME'));
 		expect(got.assignees).toEqual(
-			(await listAssignableUsers(db, acmeId)).map((u) => ({ ...u, disabled: false }))
+			(await listAssignableUsers(db, acmeId)).map(({ id, name }) => ({ id, name, disabled: false }))
 		);
 	});
 

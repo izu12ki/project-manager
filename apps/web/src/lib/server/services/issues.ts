@@ -86,14 +86,9 @@ import {
 	projectAccessRead,
 	type ProjectCond
 } from './project-access';
-import {
-	assertWritable,
-	assignableUsersQuery,
-	forgetProject,
-	requireProject,
-	type ProjectRow
-} from './projects';
+import { assertWritable, forgetProject, requireProject, type ProjectRow } from './projects';
 import { clearOwnWatchUnread } from './watch-unread';
+import { assignableUsersRead, toAssignable, type AssignableUser } from './assignable-cache';
 
 const STALE = '並び順が古くなっています。画面を再読み込みしてください';
 
@@ -764,7 +759,7 @@ export async function listTimeline(
 	hasUnscheduled: boolean;
 	milestones: MilestoneRow[];
 	categories: CategoryRow[];
-	assignees: Awaited<ReturnType<typeof assignableUsersQuery>>;
+	assignees: AssignableUser[];
 }> {
 	const { db } = ctx;
 	const { status, ...filters } = view.filters ?? {};
@@ -778,15 +773,16 @@ export async function listTimeline(
 					scheduled: unfilteredTimeline.scheduled(db, { key, from: view.from }),
 					unscheduled: unfilteredTimeline.unscheduled(db, { key })
 				};
-	const [access, rows, [unscheduled], milestones, categories, assignees] = await ctx.readBatch([
+	const [access, rows, [unscheduled], milestones, categories, assigneeRows] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		q.scheduled,
 		q.unscheduled,
 		cachedByKey(milestonesQuery)(db, key),
 		cachedByKey(categoriesQuery)(db, key),
-		cachedByKey(assignableUsersQuery)(db, key)
+		assignableUsersRead(db, key)
 	]);
 	const p = checkProjectAccess(ctx, access);
+	const assignees = toAssignable(assigneeRows);
 	// 上限より 1 件多く引いて、超えるかどうかを知る。行の順は決めずに引くので、近い順に並べて上限で切る
 	const shown = rows
 		.sort((a, b) => a.distance - b.distance || a.number - b.number)

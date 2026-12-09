@@ -8,7 +8,9 @@ import type { DB } from '../db';
 import { derivedId } from '../derived-id';
 import { comment, issue, notification, user, userIntegration } from '../db/schema';
 import type { MailMessage } from '../mailer';
+import { assignableAmongQuery, idsFromJson, participantIdsSql } from '../services/involved-users';
 import { listStatusesOf } from '../services/issue-fields';
+import { byProjectId } from '../services/project-access';
 import { listAssignableUsers } from '../services/projects';
 import {
 	bulkDirectMessage,
@@ -46,6 +48,15 @@ export function addedMentions(e: IssueEvent): string[] {
 	}
 }
 
+/** イベントで通知の候補になる人（担当になった人・メンションが増えた人。受信可否で絞る前）を重複なく */
+export function eventUserIds(events: IssueEvent[]): string[] {
+	const ids = events.flatMap((e) => [
+		...(e.kind === 'issue_created' || e.kind === 'assignees_added' ? e.assigneeIds : []),
+		...addedMentions(e)
+	]);
+	return [...new Set(ids)];
+}
+
 function toChanges(e: IssueEvent): Change[] {
 	const mentioned = (commentId: string | null): Change[] => {
 		const userIds = addedMentions(e);
@@ -75,14 +86,20 @@ function toChanges(e: IssueEvent): Change[] {
  */
 export interface NotifyFacts {
 	participants: { reporterId: string; assigneeIds: string[]; commenterIds: string[] };
-	/** 通知を受け取れる人（無効化を除く admin + 参加者）の id → 名前 */
+	/**
+	 * 通知を受け取れる人（無効化を除く admin + 参加者）の id → 名前。少なくとも、受信者の候補
+	 * （participants と、イベントで担当・メンションされた人）を含む
+	 */
 	names: Map<string, string>;
 	priority: Priority;
 	/** プロジェクトのステータス（Slack の DM の表示に使う）。なければ要るときに読む */
 	statuses?: StatusDef[];
 }
 
-/** 受信者計算と DM に必要な事実を 1 回の往復（並列）で読む */
+/**
+ * 受信者計算と DM に必要な事実を 1 回の往復（並列）で読む。受信できるかは、受信者の候補（課題の関係者と、
+ * イベントで担当・メンションされた人）だけを読む（参加者の全員は読まない）
+ */
 async function loadFacts(db: DB, input: NotifyInput): Promise<NotifyFacts> {
 	const [[cur], commenters, receivers] = await Promise.all([
 		db
@@ -97,7 +114,10 @@ async function loadFacts(db: DB, input: NotifyInput): Promise<NotifyFacts> {
 			.selectDistinct({ id: comment.authorId })
 			.from(comment)
 			.where(eq(comment.issueId, input.issue.id)),
-		listAssignableUsers(db, input.project.id)
+		assignableAmongQuery(db, byProjectId(input.project.id), [
+			idsFromJson(JSON.stringify(eventUserIds(input.events))),
+			participantIdsSql(input.issue.id)
+		])
 	]);
 	return {
 		participants: {
@@ -105,7 +125,6 @@ async function loadFacts(db: DB, input: NotifyInput): Promise<NotifyFacts> {
 			assigneeIds: cur.assigneeIds,
 			commenterIds: commenters.map((c) => c.id)
 		},
-		/** 通知を受け取れる人（無効化を除く admin + 参加者）。名前の解決にも使う */
 		names: new Map(receivers.map((u) => [u.id, u.name])),
 		priority: cur.priority
 	};

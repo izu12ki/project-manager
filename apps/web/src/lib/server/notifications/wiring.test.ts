@@ -128,4 +128,17 @@ describe('services → notify', () => {
 		await createIssue(as(member), 'ACME', { title: 'A', assigneeIds: [admin.id] });
 		expect(await got()).toEqual(['admin:assigned']);
 	});
+
+	it('プロジェクトを抜けた人には、コメントしていてもコメント・カンバン移動で通知しない', async () => {
+		await createIssue(as(guest), 'ACME', { title: 'A' });
+		await addComment(as(other), 'ACME', 1, { body: 'コメント' });
+		await removeMember(as(admin), 'ACME', other.id);
+		await db.delete(notification);
+		await addComment(as(member), 'ACME', 1, { body: 'コメント 2' });
+		expect(await got()).toEqual(['guest:commented']);
+		await db.delete(notification);
+		const [a] = await db.select().from(issue);
+		await moveIssue(as(member), 'ACME', { issueId: a.id, status: 'done' });
+		expect(await got()).toEqual(['guest:status_changed']);
+	});
 });

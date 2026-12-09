@@ -129,6 +129,31 @@ describe('services → notify', () => {
 		expect(await got()).toEqual(['admin:assigned']);
 	});
 
+	it('コメント・カンバン移動で、登録者・担当者・コメントした人（参加していない管理者を含む）に通知する', async () => {
+		await createIssue(as(guest), 'ACME', { title: 'A', assigneeIds: [other.id] });
+		await addComment(as(admin), 'ACME', 1, { body: 'コメント' });
+		await db.delete(notification);
+		await addComment(as(member), 'ACME', 1, { body: 'コメント 2' });
+		expect(await got()).toEqual(['admin:commented', 'guest:commented', 'other:commented']);
+		await db.delete(notification);
+		const [a] = await db.select().from(issue);
+		await moveIssue(as(member), 'ACME', { issueId: a.id, status: 'done' });
+		expect(await got()).toEqual([
+			'admin:status_changed',
+			'guest:status_changed',
+			'other:status_changed'
+		]);
+	});
+
+	it('参加していない管理者を、説明やコメントでメンションすると通知が届く', async () => {
+		await createIssue(as(guest), 'ACME', { title: 'A' });
+		await updateIssue(as(member), 'ACME', 1, { description: mentionToken(admin) });
+		expect(await got()).toEqual(['admin:mentioned']);
+		await db.delete(notification);
+		await addComment(as(member), 'ACME', 1, { body: mentionToken(admin) });
+		expect(await got()).toEqual(['admin:mentioned', 'guest:commented']);
+	});
+
 	it('プロジェクトを抜けた人には、コメントしていてもコメント・カンバン移動で通知しない', async () => {
 		await createIssue(as(guest), 'ACME', { title: 'A' });
 		await addComment(as(other), 'ACME', 1, { body: 'コメント' });

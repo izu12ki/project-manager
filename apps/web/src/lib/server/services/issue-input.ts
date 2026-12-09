@@ -39,7 +39,9 @@ import {
 	type CustomValuesPatch
 } from '#lib/custom-fields.ts';
 import { webhooksQuery } from '../webhooks/query';
+import { extractMentionIds } from '#lib/mentions.ts';
 import { customFieldsQuery, toCustomFieldDef } from './custom-fields';
+import { assignableAmongQuery, idsFromJson, participantIdsSql } from './involved-users';
 import { issueRowRead } from './issue-detail';
 import {
 	categoriesQuery,
@@ -88,6 +90,11 @@ export type FieldSets = {
 	milestoneIds: Map<string, string>;
 	/** 完了済みのマイルストーン（新しく割り当てられない） */
 	completedMilestoneIds: Set<string>;
+	/**
+	 * 担当可能な人（無効化を除く管理者と参加者）の id → 名前。担当者の検証・変更履歴の名前・通知の宛先に使う。
+	 * 一括の操作ではプロジェクトの全員、1 件の起票・保存ではそのうち少なくともこの操作に関わる人
+	 * （入力の担当者・メンション、課題の報告者・今の担当者・コメントした人）だけ
+	 */
 	assignable: Map<string, string>;
 	issuesByNumber: Map<number, IssueRef>;
 	issuesById: Map<string, IssueRef>;
@@ -223,6 +230,40 @@ function rawStatus(input: unknown): string | undefined {
 	return typeof s === 'string' && s !== '' ? s : undefined;
 }
 
+/**
+ * 入力（検証前）から、1 件の起票・保存に関わる人の ID を取り出す（担当者候補を全員ではなく、この人たちだけ読む）。
+ * 担当者は空でない文字列を重複なく MAX_ASSIGNEES 人まで（検証は重複と空文字を除いてから人数を確かめるので、
+ * 検証を通る入力の担当者はすべて入る）。メンションは説明が上限の長さ以下のときだけ。形が違えば無視する（検証で弾く）
+ */
+export function rawInvolvedIds(input: unknown): string[] {
+	const { assigneeIds, description } = (input ?? {}) as {
+		assigneeIds?: unknown;
+		description?: unknown;
+	};
+	const assignees = Array.isArray(assigneeIds)
+		? [...new Set(assigneeIds.filter((id): id is string => typeof id === 'string' && id !== ''))]
+		: [];
+	const mentions =
+		typeof description === 'string' && description.length <= MAX_DESCRIPTION
+			? extractMentionIds(description)
+			: [];
+	return [...new Set([...assignees.slice(0, MAX_ASSIGNEES), ...mentions])];
+}
+
+/** 起票に関わる人のうち担当可能な人。ids は rawInvolvedIds の JSON */
+const involvedForCreateRead = cachedRead(['key', 'ids'], (db, p) =>
+	assignableAmongQuery(db, ofProject(db, p.key), [idsFromJson(p.ids)])
+);
+
+/** 保存に関わる人（入力の人と、課題の報告者・今の担当者・コメントした人）のうち担当可能な人 */
+const involvedForUpdateRead = cachedRead(['key', 'number', 'ids'], (db, p) => {
+	const of = ofProject(db, p.key);
+	return assignableAmongQuery(db, of, [
+		idsFromJson(p.ids),
+		participantIdsSql(issueIdOf(db, of, p.number))
+	]);
+});
+
 /** 読み取りの文を名前付きで 1 回の ctx.readBatch に入れる。null の文は送らず、結果は undefined */
 async function readNamed<T extends Record<string, unknown>>(
 	ctx: AppContext,
@@ -243,7 +284,6 @@ function fieldReads(ctx: AppContext, key: string) {
 		types: issueTypesOf(db, key),
 		categories: categoriesOf(db, key),
 		milestones: milestonesOf(db, key),
-		assignable: assignableOf(db, key),
 		customFields: customFieldsOf(db, key)
 	};
 }
@@ -298,6 +338,7 @@ export async function loadCreateRows(ctx: AppContext, key: string, input: unknow
 	const parentNumber = rawParentNumber(input);
 	const rows = await readNamed(ctx, {
 		...fieldReads(ctx, key),
+		assignable: involvedForCreateRead(ctx.db, { key, ids: JSON.stringify(rawInvolvedIds(input)) }),
 		parent: parentNumber === undefined ? null : issueRefRead(ctx.db, { key, number: parentNumber }),
 		tail: tailRead(ctx.db, { key, status: rawStatus(input) ?? INITIAL_STATUS })
 	});
@@ -321,6 +362,11 @@ export async function loadUpdateRows(ctx: AppContext, key: string, number: numbe
 	const status = rawStatus(input);
 	const rows = await readNamed(ctx, {
 		...fieldReads(ctx, key),
+		assignable: involvedForUpdateRead(db, {
+			key,
+			number,
+			ids: JSON.stringify(rawInvolvedIds(input))
+		}),
 		issue: issueRowRead(db, key, number),
 		parent: parentNumber === undefined ? null : issueRefRead(db, { key, number: parentNumber }),
 		child: childRead(db, { key, number }),
@@ -387,6 +433,7 @@ export async function loadBulkEditRows(
 	const commentIds = opts.commentIds ?? [];
 	const rows = await readNamed(ctx, {
 		...fieldReads(ctx, key),
+		assignable: assignableOf(db, key),
 		issues: bulkEditIssuesQuery(db, key, numbers),
 		// Webhook の送り先。dispatchWebhooks に渡して、送るときに読み直さない
 		hooks: webhooksQuery(db, ofProject(db, key)),
@@ -416,9 +463,10 @@ const TitleSchema = v.pipe(
 	v.minLength(1, 'タイトルを入力してください'),
 	v.maxLength(200, 'タイトルは200文字以内で入力してください')
 );
+const MAX_DESCRIPTION = 50_000;
 const DescriptionSchema = v.pipe(
 	v.string(),
-	v.maxLength(50_000, '説明は50,000文字以内で入力してください')
+	v.maxLength(MAX_DESCRIPTION, '説明は50,000文字以内で入力してください')
 );
 export const StatusSchema = v.pipe(v.string(), v.minLength(1, 'ステータスを選択してください'));
 const ResolutionOrEmpty = v.union(

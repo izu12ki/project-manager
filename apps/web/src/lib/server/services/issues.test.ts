@@ -43,12 +43,25 @@ import {
 	listIssueTypes,
 	listMilestones
 } from './issue-fields';
-import { categoryIdsValue, issueSetValues } from './issue-input';
+import {
+	categoryIdsValue,
+	issueSetValues,
+	loadCreateRows,
+	loadUpdateRows,
+	rawInvolvedIds
+} from './issue-input';
 import { createCustomField, listCustomFields, updateCustomField } from './custom-fields';
 import { HOURS_MESSAGE } from '#lib/hours.ts';
+import { mentionToken } from '#lib/mentions.ts';
 import { listNotifications } from './notifications';
 import { ofProject } from './project-access';
-import { listAssignableUsers, requireProject, setProjectArchived } from './projects';
+import {
+	addMember,
+	listAssignableUsers,
+	removeMember,
+	requireProject,
+	setProjectArchived
+} from './projects';
 
 describe('issues', () => {
 	let db: DB;
@@ -1326,6 +1339,68 @@ describe('issues', () => {
 			}
 			const { columns } = await listBoard(as(member), 'ACME');
 			expect(columns.in_progress.map((i) => i.number)).toEqual([1]);
+		});
+	});
+
+	describe('書き込みで読む担当者候補', () => {
+		let other: Actor, c: Actor, n: Actor, m: Actor, idle: Actor;
+		const keys = (fields: { assignable: Map<string, string> }) =>
+			[...fields.assignable.keys()].sort();
+
+		beforeEach(async () => {
+			other = await seedUser(db, 'member', 'other');
+			c = await seedUser(db, 'member', 'c');
+			n = await seedUser(db, 'member', 'n');
+			m = await seedUser(db, 'member', 'm');
+			idle = await seedUser(db, 'member', 'idle');
+			for (const u of [other, c, n, m, idle]) await addMember(as(admin), 'ACME', u.id);
+		});
+
+		it('保存で読む担当者候補は、入力の担当者・メンション・報告者・今の担当者・コメントした人だけ', async () => {
+			await createIssue(as(guest), 'ACME', { title: 'A', assigneeIds: [other.id] });
+			await addComment(as(c), 'ACME', 1, { body: 'コメント' });
+			const { fields } = await loadUpdateRows(as(member), 'ACME', 1, {
+				assigneeIds: [other.id, n.id],
+				description: mentionToken(m)
+			});
+			expect(keys(fields)).toEqual([guest.id, other.id, c.id, n.id, m.id].sort());
+			expect(keys(fields)).not.toContain(idle.id);
+		});
+
+		it('起票で読む担当者候補は、入力の担当者とメンションだけ', async () => {
+			const { fields } = await loadCreateRows(as(member), 'ACME', {
+				title: 'A',
+				assigneeIds: [guest.id],
+				description: mentionToken(guest2)
+			});
+			expect(keys(fields)).toEqual([guest.id, guest2.id].sort());
+		});
+
+		it('抜けた人を担当から外すと、変更履歴に名前が残る', async () => {
+			await createIssue(as(member), 'ACME', { title: 'A', assigneeIds: [other.id] });
+			await removeMember(as(admin), 'ACME', other.id);
+			// removeMember は担当からも外すので、抜けたのに担当のままの課題を作る
+			await db
+				.update(issueTable)
+				.set({ assigneeIds: [other.id] })
+				.where(eq(issueTable.number, 1));
+			await updateIssue(as(member), 'ACME', 1, { assigneeIds: [] });
+			const changes = await listIssueChanges(as(member), 'ACME', 1);
+			expect(changes.at(-1)!.changes).toEqual([{ field: 'assignee', from: 'other', to: null }]);
+		});
+
+		it('rawInvolvedIds は形の違う入力でも落ちない', () => {
+			expect(rawInvolvedIds(null)).toEqual([]);
+			expect(rawInvolvedIds({ assigneeIds: 'x' })).toEqual([]);
+			expect(rawInvolvedIds({ assigneeIds: ['', 1, 'u1'] })).toEqual(['u1']);
+			expect(rawInvolvedIds({ description: 5 })).toEqual([]);
+			const eleven = Array.from({ length: 11 }, (_, i) => `u${i}`);
+			expect(rawInvolvedIds({ assigneeIds: eleven })).toHaveLength(10);
+			// 検証は重複を除いてから 10 人までを確かめるので、重複があっても 10 人分は候補に入れる
+			expect(rawInvolvedIds({ assigneeIds: ['u0', ...eleven.slice(0, 10)] })).toEqual(
+				eleven.slice(0, 10)
+			);
+			expect(rawInvolvedIds({ description: 'x'.repeat(50_001) + mentionToken(m) })).toEqual([]);
 		});
 	});
 

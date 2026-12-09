@@ -1,20 +1,27 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mentionToken } from '#lib/mentions.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { issue, notification } from '../db/schema';
+import { issue, notification, user } from '../db/schema';
 import { addComment, editComment, listComments } from '../services/comments';
 import { createIssue, moveIssue, updateIssue } from '../services/issues';
+import { addMember, removeMember } from '../services/projects';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 
 describe('services → notify', () => {
 	let db: DB;
 	let base: ReturnType<typeof createTestBase>;
-	let member: Actor, guest: Actor, other: Actor;
+	let member: Actor, guest: Actor, other: Actor, admin: Actor;
+	/** テストで足した人（got() で名前に直す） */
+	let extra: Actor[];
 	const as = (a: Actor) => ctxOf(base, a);
 	const got = async () =>
 		(await db.select().from(notification))
-			.map((n) => `${[member, guest, other].find((u) => u.id === n.userId)!.name}:${n.type}`)
+			.map(
+				(n) =>
+					`${[member, guest, other, admin, ...extra].find((u) => u.id === n.userId)!.name}:${n.type}`
+			)
 			.sort();
 
 	beforeEach(async () => {
@@ -23,6 +30,9 @@ describe('services → notify', () => {
 		member = await seedUser(db, 'member', 'member');
 		guest = await seedUser(db, 'guest', 'guest');
 		other = await seedUser(db, 'member', 'other');
+		// 参加の行のない管理者
+		admin = await seedUser(db, 'admin', 'admin');
+		extra = [];
 		await seedProject(db, { key: 'ACME', members: [member, guest, other] });
 	});
 
@@ -90,5 +100,32 @@ describe('services → notify', () => {
 			body: `${mentionToken(other)} ${mentionToken(guest)}`
 		});
 		expect(await got()).toEqual(['guest:commented', 'guest:mentioned', 'other:mentioned']);
+	});
+
+	it('プロジェクトを抜けた人には、コメントしていても保存で通知しない', async () => {
+		await createIssue(as(guest), 'ACME', { title: 'A' });
+		await addComment(as(other), 'ACME', 1, { body: 'コメント' });
+		await removeMember(as(admin), 'ACME', other.id);
+		await db.delete(notification);
+		await updateIssue(as(member), 'ACME', 1, { status: 'in_progress' });
+		expect(await got()).toEqual(['guest:status_changed']);
+	});
+
+	it('参加していない人・無効化された人を本文でメンションして保存しても通知しない', async () => {
+		const outsider = await seedUser(db, 'member', 'outsider');
+		const disabled = await seedUser(db, 'member', 'disabled');
+		extra.push(outsider, disabled);
+		await addMember(as(admin), 'ACME', disabled.id);
+		await db.update(user).set({ disabledAt: new Date() }).where(eq(user.id, disabled.id));
+		await createIssue(as(member), 'ACME', { title: 'A' });
+		await updateIssue(as(member), 'ACME', 1, {
+			description: [outsider, disabled, guest].map(mentionToken).join(' ')
+		});
+		expect(await got()).toEqual(['guest:mentioned']);
+	});
+
+	it('参加していない管理者も担当にでき、通知が届く', async () => {
+		await createIssue(as(member), 'ACME', { title: 'A', assigneeIds: [admin.id] });
+		expect(await got()).toEqual(['admin:assigned']);
 	});
 });

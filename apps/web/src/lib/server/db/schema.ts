@@ -356,7 +356,9 @@ export const issue = sqliteTable(
 	},
 	(t) => [
 		uniqueIndex('issue_project_number_uq').on(t.projectId, t.number),
-		index('issue_board_idx').on(t.projectId, t.status, t.position),
+		// カンバン: 列の先頭 N 件を、並び順（position, number）に索引だけで読んで止める。削除した課題も索引で飛ばす
+		// （services/issues.ts の boardCardsQuery）。一覧の「完了以外」・列の末尾の位置（max(position)）も先頭の 2 列で使う
+		index('issue_board_idx').on(t.projectId, t.status, t.position, t.number, t.deletedAt),
 		// タイムライン: 表示の開始日以降に終わる課題だけを、ステータスごとに読む（services/issues.ts の timelineQueries）
 		index('issue_timeline_idx').on(
 			t.projectId,

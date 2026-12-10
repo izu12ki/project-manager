@@ -1,6 +1,7 @@
 import { defineRelations, sql } from 'drizzle-orm';
 import {
 	type AnySQLiteColumn,
+	blob,
 	index,
 	integer,
 	primaryKey,
@@ -515,7 +516,11 @@ export const issueChange = sqliteTable(
 		actorId: text('actor_id')
 			.notNull()
 			.references(() => user.id),
+		// 本文の項目は { field: 'description', from: null, to: null }。前後の全文は description_diff に入れる
 		changes: text({ mode: 'json' }).$type<IssueChangeItem[]>().notNull(),
+		// 本文の変更前後 [before, after] の JSON（UTF-8）を deflate-raw で圧縮したもの。本文を変えていない行と、
+		// 圧縮を入れる前の行は null（前の行は changes に全文が残っている）
+		descriptionDiff: blob('description_diff', { mode: 'buffer' }),
 		createdAt: createdAt()
 	},
 	(t) => [index('issue_change_issue_idx').on(t.issueId)]

@@ -15,7 +15,14 @@ import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../t
 import { bulkCreateIssues, bulkUpdateIssues } from './issue-bulk';
 import { createCustomField, listCustomFields } from './custom-fields';
 import { createCategory, listCategories } from './issue-fields';
-import { createIssue, deleteIssue, getIssue, listIssueChanges, listIssues } from './issues';
+import {
+	createIssue,
+	deleteIssue,
+	getIssue,
+	listIssueChanges,
+	listIssues,
+	readDescriptionDiff
+} from './issues';
 
 describe('issue-bulk', () => {
 	let db: DB;
@@ -41,6 +48,27 @@ describe('issue-bulk', () => {
 		admin = await seedUser(db, 'admin');
 		member = await seedUser(db, 'member');
 		await seedProject(db, { key: 'ACME', members: [member] });
+	});
+
+	it('一括の本文の変更も圧縮して残す', async () => {
+		await createIssue(as(admin), 'ACME', { title: 'A' });
+		await createIssue(as(admin), 'ACME', { title: 'B', description: '旧' });
+		await update([
+			{ number: 1, description: '新 1' },
+			{ number: 2, description: '新 2' }
+		]);
+		for (const [number, before, after] of [
+			[1, '', '新 1'],
+			[2, '旧', '新 2']
+		] as const) {
+			const [row] = await listIssueChanges(as(admin), 'ACME', number);
+			expect(row.hasDescriptionDiff).toBe(true);
+			expect(row.changes).toContainEqual({ field: 'description', from: null, to: null });
+			expect(await readDescriptionDiff(as(admin), 'ACME', number, row.id)).toEqual({
+				before,
+				after
+			});
+		}
 	});
 
 	it('3 件を一括起票すると、番号が連番で返り、nextIssueNumber が 3 進む', async () => {

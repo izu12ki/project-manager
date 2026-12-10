@@ -458,12 +458,11 @@ async function upsertOperationRows(
 		rows.length
 	);
 	const results = await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
-	// 結果の先頭 rest.length + 1 個が upsert（returning あり）。最後の DELETE の結果は使わない
-	const written = new Map(
-		results
-			.slice(0, rest.length + 1)
-			.flat()
-			.map((r) => [r.id, r])
+	// 結果の先頭 rest.length + 1 個が upsert（returning あり）。最後の DELETE の結果は使わない。
+	// batch の結果は要素の型が緩いので、upsert の文の型で受け、returning の列を変えたらここで型エラーにする
+	const upserted: Awaited<typeof first>[] = results.slice(0, rest.length + 1);
+	const written = new Map<string, Pick<typeof notification.$inferSelect, 'id' | 'type' | 'count'>>(
+		upserted.flat().map((r) => [r.id, r])
 	);
 	const fresh = withIds.filter((r) => {
 		const after = written.get(r.id);

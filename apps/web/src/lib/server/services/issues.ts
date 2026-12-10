@@ -570,9 +570,7 @@ export async function listBoard(
 	const filtered = Object.values(filters).some((v) => v !== undefined);
 	const custom = customLimits(limits);
 	const of = ofProject(db, key);
-	const where = filtered
-		? filterConds(key, of, { ...filters, status: undefined })
-		: filterConds('', of, {});
+	const where = filtered ? boardFilterConds(key, of, filters) : filterConds('', of, {});
 	const [access, statuses, rows, counts, milestones, types, categories, assignable] =
 		await ctx.readBatch([
 			// アクセスとステータスはレイアウトも引く（同じ文は 1 回だけ送る。db/read-batch.ts）
@@ -608,6 +606,22 @@ export async function listBoard(
 	// 定義のないステータスの課題は無い
 	for (const { status, n } of counts) if (status in totals) totals[status] = n;
 	return { statuses, columns, totals, milestones };
+}
+
+/**
+ * 絞り込んだカンバンのカード・数の条件。マイルストーンを 1 つ選んだときは、プロジェクトの条件を +project_id にして、
+ * SQLite に issue_board_idx ではなく issue_milestone_idx を選ばせる。issue_board_idx は並び順まで索引にあるので、
+ * 統計のない SQLite はそちらを選び、列の課題をすべて読んでマイルストーンを確かめてしまう（D1 の読み取りが列の課題の数になる）。
+ * 未設定（'none'）は issue_milestone_idx（部分索引）では読めないので、そのまま
+ */
+export function boardFilterConds(
+	key: string,
+	of: ProjectCond,
+	filters: Omit<IssueFilters, 'status'>
+): SQL | undefined {
+	const byMilestone = filters.milestoneId !== undefined && filters.milestoneId !== 'none';
+	const cardOf: ProjectCond = byMilestone ? (column) => of(sql`+${column}`) : of;
+	return filterConds(key, cardOf, { ...filters, status: undefined });
 }
 
 /**

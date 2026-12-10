@@ -19,6 +19,7 @@ import {
 	BOARD_COLUMN_MAX,
 	BOARD_PAGE_SIZE,
 	boardCardsQuery,
+	boardFilterConds,
 	createIssue,
 	deleteIssue,
 	filterConds,
@@ -543,6 +544,25 @@ describe('issues', () => {
 				.where(eq(issueTable.title, 'A'));
 			const { columns } = await listBoard(as(member), 'ACME');
 			expect(columns.todo[0].assigneeNames).toEqual([member.name]);
+		});
+
+		it('マイルストーンで絞ったカードは issue_milestone_idx から読む（列の課題をすべては読まない）', async () => {
+			const of = ofProject(db, 'ACME');
+			const client = (db as unknown as { $client: Client }).$client;
+			const { sql: text, params } = boardCardsQuery(
+				db,
+				of,
+				boardFilterConds('ACME', of, { milestoneId: 'm1' }),
+				[]
+			).toSQL();
+			const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
+			const details = r.rows.map((row) => String(row.detail));
+			expect(details.filter((d) => d.includes('issue_board_idx'))).toEqual([]);
+			expect(
+				details.some((d) =>
+					d.includes('USING INDEX issue_milestone_idx (milestone_id=? AND status=?)')
+				)
+			).toBe(true);
 		});
 
 		it('列の課題は issue_board_idx の順に読む（並べ替えの一時表を使わない）', async () => {

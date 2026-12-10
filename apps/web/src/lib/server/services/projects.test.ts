@@ -1,12 +1,14 @@
+import type { Client, InArgs } from '@libsql/client';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { issue } from '../db/schema';
+import { issue, user } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import {
 	addMember,
 	assertWritable,
+	assignableUsersQuery,
 	createProject,
 	listAssignableUsers,
 	listMembers,
@@ -18,6 +20,7 @@ import {
 	visibleProjectKeys
 } from './projects';
 import { listIssueTypes, listStatuses } from './issue-fields';
+import { byProjectId } from './project-access';
 
 describe('projects', () => {
 	let db: DB;
@@ -183,6 +186,32 @@ describe('projects', () => {
 		const { id } = await seedProject(db, { key: 'ACME', members: [member, guest] });
 		const ids = (await listAssignableUsers(db, id)).map((u) => u.id).sort();
 		expect(ids).toEqual([admin.id, member.id, guest.id].sort());
+	});
+
+	it('担当者候補は名前順で、参加の行が残っている管理者も 1 回だけ。無効化した参加者は出ない', async () => {
+		const disabled = await seedUser(db, 'member', 'zz 無効');
+		const { id } = await seedProject(db, {
+			key: 'ACME',
+			members: [member, guest, admin, disabled]
+		});
+		await db.update(user).set({ disabledAt: new Date() }).where(eq(user.id, disabled.id));
+		const rows = await listAssignableUsers(db, id);
+		expect(rows.map((u) => u.name)).toEqual([admin, guest, member].map((u) => u.name).sort());
+	});
+
+	it('担当者候補はユーザー表を全件読まない（参加者と管理者だけを引く）', async () => {
+		const { id } = await seedProject(db, { key: 'ACME', members: [member] });
+		const { sql: text, params } = assignableUsersQuery(db, byProjectId(id)).toSQL();
+		const client = (db as unknown as { $client: Client }).$client;
+		const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
+		const plan = r.rows.map((row) => String(row.detail));
+		// 管理者は部分索引（管理者の行だけ）を読む。ユーザー表そのものは走査しない
+		expect(plan.some((l) => /^SCAN user USING (COVERING )?INDEX user_admin_idx/.test(l))).toBe(
+			true
+		);
+		expect(plan.filter((l) => l.startsWith('SCAN user') && !l.includes('user_admin_idx'))).toEqual(
+			[]
+		);
 	});
 
 	it('参加している閲覧者も担当者候補（メンションの候補）に出る', async () => {

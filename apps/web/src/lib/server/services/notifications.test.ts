@@ -1,22 +1,21 @@
 import type { Client, InArgs } from '@libsql/client';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mentionToken } from '#lib/mentions.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { issue, notification } from '../db/schema';
+import { notification, userUnread } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import { addComment, listComments } from './comments';
 import { bulkCreateIssues } from './issue-bulk';
 import { createIssue, updateIssue } from './issues';
 import {
-	countUnread,
 	listNotifications,
 	markAllRead,
 	markIssueRead,
 	markRead,
-	UNREAD_COUNT_LIMIT,
-	unreadCountQuery
+	unreadCounts,
+	unreadCountsRead
 } from './notifications';
 import { removeMember } from './projects';
 
@@ -25,6 +24,7 @@ describe('notifications service', () => {
 	let base: ReturnType<typeof createTestBase>;
 	let admin: Actor, member: Actor, guest: Actor;
 	const as = (a: Actor) => ctxOf(base, a);
+	const unreadN = async (a: Actor) => (await unreadCounts(as(a))).notifications;
 
 	beforeEach(async () => {
 		db = await createTestDb();
@@ -71,13 +71,13 @@ describe('notifications service', () => {
 	});
 
 	it('未読数と既読化', async () => {
-		expect(await countUnread(as(guest))).toBe(2);
+		expect(await unreadN(guest)).toBe(2);
 		const [first] = await listNotifications(as(guest));
 		expect(await markRead(as(guest), first.id)).toEqual({ href: first.href });
 		expect(await markRead(as(guest), first.id)).toEqual({ href: first.href }); // 2 回目も成功
-		expect(await countUnread(as(guest))).toBe(1);
+		expect(await unreadN(guest)).toBe(1);
 		await markAllRead(as(guest));
-		expect(await countUnread(as(guest))).toBe(0);
+		expect(await unreadN(guest)).toBe(0);
 		expect((await listNotifications(as(guest)))[0].read).toBe(true);
 	});
 
@@ -87,13 +87,13 @@ describe('notifications service', () => {
 		await createIssue(as(member), 'DEMO', { title: 'デモ' });
 		await updateIssue(as(member), 'DEMO', 1, { assigneeIds: [viewer.id] });
 		await addComment(as(member), 'DEMO', 1, { body: `${mentionToken(viewer)} 見てください` });
-		expect(await countUnread(as(viewer))).toBe(2);
+		expect(await unreadN(viewer)).toBe(2);
 		const [first] = await listNotifications(as(viewer));
 		// 遷移先は返すが、既読にはしない
 		expect(await markRead(as(viewer), first.id)).toEqual({ href: first.href });
 		await markIssueRead(as(viewer), 'DEMO', 1);
 		await markAllRead(as(viewer));
-		expect(await countUnread(as(viewer))).toBe(2);
+		expect(await unreadN(viewer)).toBe(2);
 	});
 
 	it('他人の通知は既読化できない（not_found）', async () => {
@@ -103,39 +103,54 @@ describe('notifications service', () => {
 
 	it('課題を開くとその課題の自分宛て未読が既読になる', async () => {
 		await markIssueRead(as(guest), 'ACME', 1);
-		expect(await countUnread(as(guest))).toBe(0);
+		expect(await unreadN(guest)).toBe(0);
 	});
 
-	it(`未読数は ${UNREAD_COUNT_LIMIT} 件までしか数えない（サイドバーは 99 を超えると 99+）`, async () => {
-		const [target] = await db.select({ id: issue.id }).from(issue);
-		const rows = Array.from({ length: UNREAD_COUNT_LIMIT + 5 }, (_, i) => ({
-			id: `n-${i}`,
-			userId: guest.id,
-			actorId: member.id,
-			issueId: target.id,
-			type: 'assigned' as const
-		}));
-		// D1 の 1 文の変数は 100 個まで
-		for (let i = 0; i < rows.length; i += 10)
-			await db.insert(notification).values(rows.slice(i, i + 10));
-		expect(await countUnread(as(guest))).toBe(UNREAD_COUNT_LIMIT);
+	it('一度も通知を受けていない人の未読数は 0', async () => {
+		await db.delete(userUnread).where(eq(userUnread.userId, admin.id));
+		expect(await unreadCounts(as(admin))).toEqual({ notifications: 0, watching: 0 });
 	});
 
-	it('参加の確かめは通知ごとに課題を主キーで引く（参加しているプロジェクトの課題をすべては読まない）', async () => {
-		const { sql: text, params } = unreadCountQuery(db, false, guest.id).toSQL();
+	/** 文の実行計画の各行（SQLite の EXPLAIN QUERY PLAN の detail） */
+	async function planOf(q: object) {
+		const { sql: text, params } =
+			'toSQL' in q
+				? (q as { toSQL(): { sql: string; params: unknown[] } }).toSQL()
+				: (q as { _prepare(): { getQuery(): { sql: string; params: unknown[] } } })
+						._prepare()
+						.getQuery();
 		const client = (db as unknown as { $client: Client }).$client;
 		const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
-		const plan = r.rows.map((row) => String(row.detail));
-		expect(plan).toContain('SEARCH notified_issue USING INDEX sqlite_autoindex_issue_1 (id=?)');
-		expect(plan.join('\n')).not.toMatch(
-			/SEARCH \w*issue\w* USING (COVERING )?INDEX issue_\w+_idx \(project_id=\?/
+		return r.rows.map((row) => String(row.detail));
+	}
+
+	it('未読数は 1 文で、user_unread を主キーで引く', async () => {
+		const plan = await planOf(unreadCountsRead(db, { actorId: guest.id }));
+		expect(plan).toEqual([
+			expect.stringMatching(/^SEARCH user_unread USING INDEX .*\(user_id=\?\)$/)
+		]);
+	});
+
+	it('課題を開いて既読にする UPDATE は、その課題の自分宛ての未読だけを引く', async () => {
+		const plan = await planOf(
+			db
+				.update(notification)
+				.set({ readAt: new Date() })
+				.where(
+					and(
+						eq(notification.userId, guest.id),
+						eq(notification.issueId, 'x'),
+						isNull(notification.readAt)
+					)
+				)
 		);
+		expect(plan.join('\n')).toContain('notification_user_issue_unread_idx');
 	});
 
 	it('プロジェクトから外れた人には、古い通知も見せない', async () => {
 		await removeMember(as(admin), 'ACME', guest.id);
 		expect(await listNotifications(as(guest))).toEqual([]);
-		expect(await countUnread(as(guest))).toBe(0);
+		expect(await unreadN(guest)).toBe(0);
 		const [n] = await db.select().from(notification).where(eq(notification.userId, guest.id));
 		await expect(markRead(as(guest), n.id)).rejects.toMatchObject({ code: 'not_found' });
 	});
@@ -174,7 +189,7 @@ describe('notifications service', () => {
 			expect(await markRead(as(member), n.id)).toEqual({
 				href: `/projects/ACME?assignee=${member.id}`
 			});
-			expect(await countUnread(as(member))).toBe(0);
+			expect(await unreadN(member)).toBe(0);
 		});
 
 		it('bulk_mentioned の要約とリンク', async () => {
@@ -197,11 +212,11 @@ describe('notifications service', () => {
 			expect(n.href).toBe('/projects/ACME');
 		});
 
-		it('member は、自分が参加していないプロジェクトのまとめ通知を listNotifications で見られず、countUnread にも数えない', async () => {
-			expect(await countUnread(as(member))).toBe(1);
+		it('member は、自分が参加していないプロジェクトのまとめ通知を listNotifications で見られず、未読数にも数えない', async () => {
+			expect(await unreadN(member)).toBe(1);
 			await removeMember(as(admin), 'ACME', member.id);
 			expect(await listNotifications(as(member))).toEqual([]);
-			expect(await countUnread(as(member))).toBe(0);
+			expect(await unreadN(member)).toBe(0);
 			const [n] = await db.select().from(notification).where(eq(notification.userId, member.id));
 			await expect(markRead(as(member), n.id)).rejects.toMatchObject({ code: 'not_found' });
 		});

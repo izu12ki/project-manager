@@ -1,15 +1,4 @@
-import {
-	and,
-	count,
-	desc,
-	eq,
-	exists,
-	isNull,
-	or,
-	sql,
-	type Placeholder,
-	type SQL
-} from 'drizzle-orm';
+import { and, desc, eq, exists, isNull, or, sql, type Placeholder, type SQL } from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
 import { inList } from '../db/limits';
 import { alias } from 'drizzle-orm/sqlite-core';
@@ -25,6 +14,7 @@ import {
 	project,
 	projectMember,
 	user,
+	userUnread,
 	type NotificationType
 } from '../db/schema';
 import { AppError } from '../errors';
@@ -179,34 +169,31 @@ export async function listNotifications(ctx: AppContext, limit = 50): Promise<No
 	}));
 }
 
-/**
- * 未読の数の上限。サイドバーは 99 を超えると「99+」と出すので、それより先は数えない
- * （どの画面でも引くので、未読がたまった人の分だけ D1 の読み取りが増え続けないようにする）
- */
-export const UNREAD_COUNT_LIMIT = 100;
+// 未読数はどの画面でもサイドバーが引くので、組み立てを使い回す（db/cached-read.ts）
+export const unreadCountsRead = cachedRead(['actorId'], (db, p) =>
+	db
+		.select({ notifications: userUnread.notifications, watching: userUnread.watching })
+		.from(userUnread)
+		.where(eq(userUnread.userId, p.actorId))
+);
 
-/** 未読の数を数える文（上限まで）。actorId は値か、cachedRead のプレースホルダー */
-export function unreadCountQuery(db: DB, admin: boolean, actorId: string | Placeholder) {
-	const unread = db
-		.select({ one: sql`1` })
-		.from(notification)
-		.where(and(mineOf(db, admin, actorId), isNull(notification.readAt)))
-		.limit(UNREAD_COUNT_LIMIT)
-		.as('unread');
-	return db.select({ n: count() }).from(unread);
+/**
+ * サイドバーの未読数（通知・ウォッチ中）。トリガーが保つ user_unread の 1 行を読むので、未読の数によらず読むのは 1 行。
+ * 全画面のレイアウトで引くので、同時の読み取りとまとめて送る（ctx.readBatch）
+ */
+export async function unreadCounts(
+	ctx: AppContext
+): Promise<{ notifications: number; watching: number }> {
+	const [[row]] = await ctx.readBatch([unreadCountsRead(ctx.db, { actorId: ctx.actor.id })]);
+	return toUnreadCounts(row);
 }
 
-// 未読の数はどの画面でもサイドバーが引くので、組み立てを使い回す（db/cached-read.ts）。mine の形は管理者とそれ以外の 2 つ
-const unreadOf = (admin: boolean) =>
-	cachedRead(['actorId'], (db, p) => unreadCountQuery(db, admin, p.actorId));
-const unreadAsAdmin = unreadOf(true);
-const unreadAsOther = unreadOf(false);
-
-/** 未読の数（UNREAD_COUNT_LIMIT まで）。全画面のレイアウトで引くので、同時の読み取りとまとめて送る（ctx.readBatch） */
-export async function countUnread(ctx: AppContext): Promise<number> {
-	const unread = ctx.actor.role === 'admin' ? unreadAsAdmin : unreadAsOther;
-	const [[row]] = await ctx.readBatch([unread(ctx.db, { actorId: ctx.actor.id })]);
-	return row?.n ?? 0;
+/** user_unread の行を未読数にする。行がない人（まだ通知を受けていない）は 0。負の数にはしない */
+export function toUnreadCounts(row: { notifications: number; watching: number } | undefined) {
+	return {
+		notifications: Math.max(0, row?.notifications ?? 0),
+		watching: Math.max(0, row?.watching ?? 0)
+	};
 }
 
 /** 既読にして遷移先を返す。既読済みでも成功する */

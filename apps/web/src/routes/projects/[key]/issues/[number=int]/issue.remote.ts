@@ -63,7 +63,9 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 				categories,
 				milestones,
 				customFields,
-				watching
+				watching,
+				unread,
+				unreadCounts
 			},
 			projectKeys
 		] = await Promise.all([getIssueDetailRows(ctx, key, number), visibleProjectKeys(ctx)]);
@@ -88,6 +90,9 @@ export const getIssueDetail = query(IssueRef, ({ key, number }) => {
 			milestones: milestones.filter((m) => !m.completedAt || m.id === issue.milestoneId),
 			children,
 			watching,
+			/** 開いたときに既読にするものがあるか。なければ画面は既読のリクエストを送らず、unreadCounts でサイドバーを更新する */
+			unread,
+			unreadCounts,
 			perms: {
 				writable,
 				create: writable && can(ctx.actor, 'issue:create'),

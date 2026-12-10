@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
 import { createReadBatcher } from '../db/read-batch';
-import { user as userTable } from '../db/schema';
+import { projectMember, user as userTable } from '../db/schema';
 import {
 	createTestBase,
 	createTestDb,
@@ -21,9 +21,18 @@ import {
 	listMilestones,
 	listStatuses
 } from './issue-fields';
-import { createIssue, deleteIssue, getIssue, listBoard, listParentCandidates } from './issues';
+import {
+	createIssue,
+	deleteIssue,
+	getIssue,
+	listBoard,
+	listParentCandidates,
+	updateIssue
+} from './issues';
+import { markIssueRead } from './notifications';
 import { getProjectLayoutRows } from './project-access';
 import { listAssignableUsers, listProjects, visibleProjectKeys } from './projects';
+import { watchIssue } from './watches';
 
 describe('getIssueDetailRows', () => {
 	let db: DB;
@@ -139,6 +148,48 @@ describe('getIssueDetailRows', () => {
 		});
 		expect((await getIssueDetailRows(as(admin), 'ACME', 1)).issue.title).toBe('A');
 	});
+
+	describe('自分の未読（課題を開いたときに既読にするか）', () => {
+		beforeEach(async () => {
+			await createIssue(as(member), 'ACME', { title: 'x' });
+		});
+
+		it('未読がなければ unread は false', async () => {
+			expect((await getIssueDetailRows(as(guest), 'ACME', 1)).unread).toBe(false);
+		});
+
+		it('自分宛ての未読の通知があれば unread は true、markIssueRead の後は false', async () => {
+			await updateIssue(as(member), 'ACME', 1, { assigneeIds: [guest.id] });
+			expect((await getIssueDetailRows(as(guest), 'ACME', 1)).unread).toBe(true);
+			await markIssueRead(as(guest), 'ACME', 1);
+			expect((await getIssueDetailRows(as(guest), 'ACME', 1)).unread).toBe(false);
+		});
+
+		it('自分のウォッチが未読なら unread は true', async () => {
+			await watchIssue(as(guest), 'ACME', 1);
+			await updateIssue(as(member), 'ACME', 1, { title: 'x2' });
+			expect((await getIssueDetailRows(as(guest), 'ACME', 1)).unread).toBe(true);
+		});
+
+		it('閲覧者は未読の通知があっても unread は false（既読にできないため）', async () => {
+			const viewer = await seedUser(db, 'viewer', 'Viewer');
+			await db.insert(projectMember).values({ projectId: acmeId, userId: viewer.id });
+			await updateIssue(as(member), 'ACME', 1, { assigneeIds: [viewer.id] });
+			const rows = await getIssueDetailRows(as(viewer), 'ACME', 1);
+			expect(rows.unread).toBe(false);
+			expect(rows.unreadCounts).toEqual({ notifications: 1, watching: 0 });
+		});
+
+		it('unreadCounts はサイドバーの未読数（user_unread）を返す', async () => {
+			await updateIssue(as(member), 'ACME', 1, { assigneeIds: [guest.id] });
+			await watchIssue(as(guest), 'ACME', 1);
+			await updateIssue(as(member), 'ACME', 1, { title: 'x2' });
+			expect((await getIssueDetailRows(as(guest), 'ACME', 1)).unreadCounts).toEqual({
+				notifications: 1,
+				watching: 1
+			});
+		});
+	});
 });
 
 describe('listParentCandidates', () => {
@@ -215,8 +266,9 @@ describe('レイアウトの後の remote query', () => {
 			getIssueDetailRows(ctx, 'ACME', 1),
 			visibleProjectKeys(ctx)
 		]);
-		// 課題・子課題・担当者の候補・カテゴリー・マイルストーン・担当者の名前・自分のウォッチ・カスタム属性
-		expect(sent).toEqual([8]);
+		// 課題・子課題・担当者の候補・カテゴリー・マイルストーン・担当者の名前・自分のウォッチ・カスタム属性・
+		// この課題の自分宛ての未読の通知・サイドバーの未読数（画面ではルートのレイアウトが先に引くので送らない）
+		expect(sent).toEqual([10]);
 		expect(rows.issue.title).toBe('課題');
 		expect(rows.statuses.length).toBeGreaterThan(0);
 		expect([...keys]).toEqual(['ACME']);

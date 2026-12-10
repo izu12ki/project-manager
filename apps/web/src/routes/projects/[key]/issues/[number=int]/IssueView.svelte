@@ -11,6 +11,9 @@
 		rendererLoad.catch(() => (rendererLoad = undefined));
 		return rendererLoad;
 	}
+
+	/** 表示した課題の詳細の値（同じ課題を開き直したときに、前の表示の値かどうかを見分ける） */
+	const shownDetails = new WeakSet<object>();
 </script>
 
 <script lang="ts">
@@ -83,6 +86,7 @@
 		setWatching,
 		updateComment
 	} from './issue.remote';
+	import { getUnreadCount } from '#lib/notifications.remote.ts';
 	import { browser } from '$app/env';
 	import { page } from '$app/state';
 
@@ -103,12 +107,6 @@
 	let saves = $state(0);
 	const save = $derived(saveIssue.for(`${projectKey}-${number}-${saves}`));
 	const post = $derived(postComment.for(`${projectKey}-${number}`));
-	// 開いた課題についての自分宛て未読を既読にする
-	// コマンドの内部状態を依存に含めないよう、課題が変わったときだけ走らせる
-	$effect(() => {
-		const { key, number } = ref;
-		untrack(() => void readIssueNotifications({ key, number }).catch(() => {}));
-	});
 	// query は分けておき、コメントの更新では課題側を取り直さない
 	const detailQuery = $derived(getIssueDetail(ref));
 	// コメント・編集履歴・添付はサーバーの描画では取らず、ブラウザから別のリクエストで取る。
@@ -118,6 +116,34 @@
 	const commentsQuery = $derived(browser ? getComments(ref) : undefined);
 	const changesQuery = $derived(browser ? getChanges(ref) : undefined);
 	const attachmentsQuery = $derived(browser ? getAttachments(ref) : undefined);
+	// 開いた課題に自分宛ての未読（通知・ウォッチ）があれば既読にする（サイドバーの未読数はコマンドが取り直す）。
+	// なければリクエストを送らず、詳細と一緒に届いた未読数でサイドバーを更新する。課題ごとに 1 回だけ決める。
+	// kit は使わなくなった query の値を少しの間持つので、同じ課題を開き直すと前に表示した値がそのまま出る。
+	// その値なら、詳細・コメント・変更履歴・添付を取り直し、取り直した値で決める（古い表示と古い未読で判断しない）
+	let readChecked: object | undefined;
+	$effect(() => {
+		const q = detailQuery;
+		const loaded = q.current;
+		if (!loaded) return;
+		if (readChecked !== q) {
+			if (shownDetails.has(loaded)) {
+				untrack(() => {
+					void q.refresh();
+					void commentsQuery?.refresh();
+					void changesQuery?.refresh();
+					void attachmentsQuery?.refresh();
+				});
+				return;
+			}
+			readChecked = q;
+			const { key, number } = ref;
+			untrack(() => {
+				if (loaded.unread) void readIssueNotifications({ key, number }).catch(() => {});
+				else getUnreadCount().set(loaded.unreadCounts);
+			});
+		}
+		shownDetails.add(loaded);
+	});
 	/**
 	 * query の取得を始めてから first を返す（query は current などを読んだときに取りにいく）。
 	 * 課題側を待った後で読むと、課題側が届くまで取得が始まらず、往復の長い環境では待ちが倍になる

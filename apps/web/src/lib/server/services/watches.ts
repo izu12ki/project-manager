@@ -1,6 +1,6 @@
 // 課題のウォッチ（Backlog のウォッチ）。通知は出さず、「ウォッチ中」の一覧の未読で知らせる。
 // 未読は issue の UPDATE のトリガーが立てる（db/schema.ts の watch）
-import { and, asc, count, desc, eq, isNull, sql, type Placeholder, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql, type Placeholder, type SQL } from 'drizzle-orm';
 import type { SQLiteSelect } from 'drizzle-orm/sqlite-core';
 import * as v from 'valibot';
 import type { ColorName } from '#lib/labels.ts';
@@ -8,7 +8,6 @@ import { ISSUE_PAGE_SIZE } from '#lib/pagination.ts';
 import { authorize } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
-import { cachedRead } from '../db/cached-read';
 import { inList } from '../db/limits';
 import { issue, issueStatus, project, projectMember, watch } from '../db/schema';
 import { AppError } from '../errors';
@@ -152,22 +151,3 @@ export async function listWatches(ctx: AppContext, filters: WatchFilters, page =
 }
 
 export type WatchItem = Awaited<ReturnType<typeof listWatches>>['items'][number];
-
-// 未読の数はどの画面でもサイドバーが引くので、組み立てを使い回す（db/cached-read.ts）。管理者とそれ以外の 2 つ
-const unreadOf = (admin: boolean) =>
-	cachedRead(['actorId'], (db, p) =>
-		db
-			.select({ n: count() })
-			.from(watch)
-			.innerJoin(issue, eq(issue.id, watch.issueId))
-			.where(and(visibleWatch(db, admin, p.actorId), isUnread))
-	);
-const unreadAsAdmin = unreadOf(true);
-const unreadAsOther = unreadOf(false);
-
-/** 未読のウォッチの数（見えない課題は数えない）。全画面のサイドバーで引くので ctx.readBatch で読む */
-export async function countUnreadWatches(ctx: AppContext): Promise<number> {
-	const unread = ctx.actor.role === 'admin' ? unreadAsAdmin : unreadAsOther;
-	const [[row]] = await ctx.readBatch([unread(ctx.db, { actorId: ctx.actor.id })]);
-	return row?.n ?? 0;
-}

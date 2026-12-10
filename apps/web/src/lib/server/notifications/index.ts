@@ -407,6 +407,15 @@ const rankSql = (col: SQL | typeof notification.type) =>
 	sql`(case ${col} when 'bulk_assigned' then 3 when 'bulk_mentioned' then 2 else 1 end)`;
 
 /**
+ * 画面のまとめて操作（opId あり）の通知の ID。操作と受け取る人から決める（送り直しても同じ行）。
+ * 先頭の 16 進 1 桁を f にして、どの uuidv7（今の時刻では先頭が 0）よりも大きくする。課題ごとの通知の削除は
+ * `id < その時刻の最小の uuidv7` の範囲を読むので（retention.ts）、その範囲に入って毎回読まれることがない
+ */
+async function bulkNotificationId(opId: string, userId: string): Promise<string> {
+	return `f${(await derivedId('bulk-notification', opId, userId)).slice(1)}`;
+}
+
+/**
  * 画面のまとめて操作（opId あり）の通知。行の ID を操作と受け取る人から決め、2 回目以降のリクエストでは同じ行に
  * 足す: 強い理由なら型と件数を置き換え、同じ理由なら件数を足し、弱い理由なら変えない（足したら未読に戻す）。
  * メール・Slack は、その人の行を初めて作ったときと、強い理由に上がったときだけ送る。
@@ -420,7 +429,7 @@ async function upsertOperationRows(
 	rows: BulkRow[]
 ): Promise<void> {
 	const withIds = await Promise.all(
-		rows.map(async (r) => ({ ...r, id: await derivedId('bulk-notification', opId, r.userId) }))
+		rows.map(async (r) => ({ ...r, id: await bulkNotificationId(opId, r.userId) }))
 	);
 	const excluded = sql.raw('excluded.type');
 	const stronger = sql`${rankSql(excluded)} > ${rankSql(notification.type)}`;

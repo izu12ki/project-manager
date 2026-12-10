@@ -1,12 +1,12 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, lt, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { UUID } from 'uuidv7';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { issue, notification, userUnread } from '../db/schema';
+import { issue, notification, projectMember, user, userUnread } from '../db/schema';
 import { createIssue } from '../services/issues';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
-import { notify, notifyBulk, type NotifyInput } from '.';
+import { notify, notifyBulk, type BulkNotifyInput, type NotifyInput } from '.';
 import { pruneBulkNotifications, pruneIssueNotifications, uuidv7Floor } from './retention';
 
 const DAY = 86_400_000;
@@ -187,6 +187,37 @@ describe('通知の保持期間', () => {
 		const left = await ids();
 		expect(left).toContain('bulk-other');
 		expect(left).not.toContain('bulk-old');
+	});
+
+	it('opId のまとめ通知の ID はどの uuidv7 より大きく、課題ごとの通知の削除が読む範囲に入らない', async () => {
+		// この人とこの opId の SHA-256 由来の ID は 00 で始まる（そのままなら今の uuidv7 より小さい）
+		const fixed = {
+			id: '00000000-0000-7000-8000-0000000000b1',
+			name: '固定',
+			role: 'member' as const
+		};
+		await db.insert(user).values({ ...fixed, email: 'fixed@example.com', emailVerified: true });
+		await db.insert(projectMember).values({ projectId: project.id, userId: fixed.id });
+		const op = {
+			project,
+			opId: '0193f1c2-0000-4000-8000-000000000015',
+			items: [
+				{ issue: target, events: [{ kind: 'assignees_added', assigneeIds: [fixed.id] }] }
+			] satisfies BulkNotifyInput['items']
+		};
+		await notifyBulk(as(admin), op);
+		const [id] = await ids();
+		// 同じ操作・同じ人なら同じ ID（送り直しで同じ行に足す）
+		await notifyBulk(as(admin), op);
+		expect(await ids()).toEqual([id]);
+		// 遠い先の時刻の uuidv7 よりも大きい
+		expect(id > uuidv7Floor(Date.now() + 1000 * 365 * DAY)).toBe(true);
+		// 課題ごとの通知の削除は id < floor の範囲を読む。その範囲にない
+		const inRange = await db
+			.select({ id: notification.id })
+			.from(notification)
+			.where(lt(notification.id, uuidv7Floor(Date.now())));
+		expect(inRange).toEqual([]);
 	});
 
 	it('29 日前のまとめ通知は、まとめ通知を作っても消さない', async () => {

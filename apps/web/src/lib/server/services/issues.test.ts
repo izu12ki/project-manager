@@ -18,6 +18,7 @@ import {
 import {
 	BOARD_COLUMN_MAX,
 	BOARD_PAGE_SIZE,
+	boardCardsQuery,
 	createIssue,
 	deleteIssue,
 	filterConds,
@@ -39,6 +40,9 @@ import {
 	createCategory,
 	createIssueType,
 	createMilestone,
+	createStatus,
+	deleteCategory,
+	deleteStatus,
 	listCategories,
 	listIssueTypes,
 	listMilestones
@@ -55,6 +59,7 @@ import { HOURS_MESSAGE } from '#lib/hours.ts';
 import { mentionToken } from '#lib/mentions.ts';
 import { listNotifications } from './notifications';
 import { ofProject } from './project-access';
+import { disableUser } from './users';
 import {
 	addMember,
 	listAssignableUsers,
@@ -417,6 +422,150 @@ describe('issues', () => {
 				afterId: ''
 			});
 			expect(await columnOrder('in_review')).toEqual([1, 2, 3, moving.number]);
+		});
+
+		it('足したステータスの列も、上から BOARD_PAGE_SIZE 件を position の順に出す', async () => {
+			await createStatus(as(admin), 'ACME', { name: '検証待ち', color: 'teal' });
+			const added = (await listBoard(as(member), 'ACME')).statuses.find(
+				(s) => s.name === '検証待ち'
+			)!;
+			await insertMany(range(1, BOARD_PAGE_SIZE + 3), added.key);
+			const { columns, totals } = await listBoard(as(member), 'ACME');
+			expect(columns[added.key].map((i) => i.number)).toEqual(range(1, BOARD_PAGE_SIZE));
+			expect(totals[added.key]).toBe(BOARD_PAGE_SIZE + 3);
+			const more = await listBoard(as(member), 'ACME', {}, { [added.key]: BOARD_PAGE_SIZE + 2 });
+			expect(more.columns[added.key].map((i) => i.number)).toEqual(range(1, BOARD_PAGE_SIZE + 2));
+		});
+
+		it('削除した既定のステータスは列に出ない', async () => {
+			await createIssue(as(member), 'ACME', { title: 'A' });
+			await deleteStatus(as(admin), 'ACME', 'in_review');
+			const { columns, totals } = await listBoard(as(member), 'ACME');
+			expect(Object.keys(columns)).toEqual(['todo', 'in_progress', 'done']);
+			expect(Object.keys(totals)).toEqual(['todo', 'in_progress', 'done']);
+			expect(columns.todo.map((i) => i.title)).toEqual(['A']);
+		});
+
+		it('同じ位置の課題は番号の順（完了の列は逆順）', async () => {
+			const p = await requireProject(as(admin), 'ACME');
+			const row = (n: number, status: string) => ({
+				id: `same-${n}`,
+				projectId: p.id,
+				number: n,
+				title: `課題 ${n}`,
+				status,
+				reporterId: admin.id,
+				position: 'a0'
+			});
+			await db.insert(issueTable).values([row(3, 'todo'), row(1, 'todo'), row(2, 'todo')]);
+			await db.insert(issueTable).values([row(5, 'done'), row(6, 'done'), row(4, 'done')]);
+			const { columns } = await listBoard(as(member), 'ACME');
+			expect(columns.todo.map((i) => i.number)).toEqual([1, 2, 3]);
+			expect(columns.done.map((i) => i.number)).toEqual([6, 5, 4]);
+		});
+
+		it('削除した課題は出さず、上限まで次の課題で埋める', async () => {
+			await insertMany(range(1, BOARD_PAGE_SIZE + 2), 'todo');
+			await deleteIssue(as(admin), 'ACME', 1);
+			await deleteIssue(as(admin), 'ACME', 2);
+			const { columns } = await listBoard(as(member), 'ACME');
+			expect(columns.todo.map((i) => i.number)).toEqual(range(3, BOARD_PAGE_SIZE + 2));
+		});
+	});
+
+	describe('カンバンのカード', () => {
+		it('カードの名前: 種別の名前と色、マイルストーン、親の番号、担当者は指定の順、カテゴリーはプロジェクトの並び', async () => {
+			await createIssueType(as(admin), 'ACME', { name: 'T', color: 'blue' });
+			await createCategory(as(admin), 'ACME', { name: 'C1' });
+			await createCategory(as(admin), 'ACME', { name: 'C2' });
+			await createMilestone(as(admin), 'ACME', { name: 'v1' });
+			const type = (await listIssueTypes(as(admin), 'ACME')).find((t) => t.name === 'T')!;
+			const [c1, c2] = await listCategories(as(admin), 'ACME');
+			const [v1] = await listMilestones(as(admin), 'ACME');
+			await createIssue(as(member), 'ACME', { title: '親' });
+			await createIssue(as(member), 'ACME', {
+				title: '子',
+				typeId: type.id,
+				milestoneId: v1.id,
+				parentNumber: 1,
+				assigneeIds: [member.id, admin.id],
+				categoryIds: [c2.id, c1.id]
+			});
+			const { columns } = await listBoard(as(member), 'ACME');
+			expect(columns.todo.find((c) => c.number === 2)).toMatchObject({
+				typeName: 'T',
+				typeColor: 'blue',
+				milestoneName: 'v1',
+				parentNumber: 1,
+				assigneeNames: [member.name, admin.name],
+				categoryNames: ['C1', 'C2']
+			});
+			expect(columns.todo.find((c) => c.number === 1)).toMatchObject({
+				typeName: null,
+				typeColor: null,
+				milestoneName: null,
+				parentNumber: null,
+				assigneeNames: [],
+				categoryNames: []
+			});
+		});
+
+		it('削除したカテゴリーは名前から除く', async () => {
+			await createCategory(as(admin), 'ACME', { name: 'C1' });
+			await createCategory(as(admin), 'ACME', { name: 'C2' });
+			const [c1, c2] = await listCategories(as(admin), 'ACME');
+			await createIssue(as(member), 'ACME', { title: 'A', categoryIds: [c1.id, c2.id] });
+			await deleteCategory(as(admin), 'ACME', c1.id);
+			const { columns } = await listBoard(as(member), 'ACME');
+			expect(columns.todo[0].categoryNames).toEqual(['C2']);
+		});
+
+		it('無効化した担当者の名前も出す（追加の 1 往復）。候補で足りるときは 1 往復', async () => {
+			await createIssue(as(member), 'ACME', { title: 'A', assigneeIds: [guest.id, member.id] });
+			let before = roundTrips(db);
+			let board = await listBoard(as(member), 'ACME');
+			expect(roundTrips(db) - before).toBe(1);
+			expect(board.columns.todo[0].assigneeNames).toEqual([guest.name, member.name]);
+
+			await disableUser(as(admin), guest.id);
+			before = roundTrips(db);
+			board = await listBoard(as(member), 'ACME');
+			expect(roundTrips(db) - before).toBe(2);
+			expect(board.columns.todo[0].assigneeNames).toEqual([guest.name, member.name]);
+		});
+
+		it('存在しない担当者 ID は除く', async () => {
+			await createIssue(as(member), 'ACME', { title: 'A' });
+			await db
+				.update(issueTable)
+				.set({ assigneeIds: ['nope', member.id] })
+				.where(eq(issueTable.title, 'A'));
+			const { columns } = await listBoard(as(member), 'ACME');
+			expect(columns.todo[0].assigneeNames).toEqual([member.name]);
+		});
+
+		it('列の課題は issue_board_idx の順に読む（並べ替えの一時表を使わない）', async () => {
+			const of = ofProject(db, 'ACME');
+			const client = (db as unknown as { $client: Client }).$client;
+			for (const custom of [[], [['todo', 50]]] as [string, number][][]) {
+				const { sql: text, params } = boardCardsQuery(
+					db,
+					of,
+					filterConds('', of, {}),
+					custom
+				).toSQL();
+				const r = await client.execute({
+					sql: `EXPLAIN QUERY PLAN ${text}`,
+					args: params as InArgs
+				});
+				const details = r.rows.map((row) => String(row.detail));
+				expect(
+					details.some((d) =>
+						/USING (COVERING )?INDEX issue_board_idx \(project_id=\? AND status=\?\)/.test(d)
+					)
+				).toBe(true);
+				expect(details.filter((d) => d.includes('TEMP B-TREE'))).toEqual([]);
+			}
 		});
 	});
 

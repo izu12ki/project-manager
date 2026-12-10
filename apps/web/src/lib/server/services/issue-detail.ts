@@ -18,7 +18,7 @@ import {
 	type ProjectCond
 } from './project-access';
 import { toUnreadCounts, unreadCountsRead } from './notifications';
-import { assignableUsersQuery } from './projects';
+import { assignableUsersRead, toAssignable } from './assignable-cache';
 
 const parent = alias(issue, 'parent');
 const reporter = alias(user, 'reporter');
@@ -162,7 +162,6 @@ const watchingRead = cachedRead(['key', 'number', 'actorId'], (db, p) =>
 const unreadNotificationRead = cachedRead(['key', 'number', 'actorId'], (db, p) =>
 	unreadNotificationQuery(db, ofProject(db, p.key), p.number, p.actorId)
 );
-const assignableOf = cachedByKey(assignableUsersQuery);
 const statusesOf = cachedByKey(statusesQuery);
 const issueTypesOf = cachedByKey(issueTypesQuery);
 const categoriesOf = cachedByKey(categoriesQuery);
@@ -181,7 +180,7 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		access,
 		issueRows,
 		children,
-		assignable,
+		assignableRows,
 		statuses,
 		issueTypes,
 		categories,
@@ -195,7 +194,7 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 		projectAccessRead(ctx, key),
 		issueRowRead(db, key, number),
 		childrenOf(db, key, number),
-		assignableOf(db, key),
+		assignableUsersRead(db, key),
 		statusesOf(db, key),
 		issueTypesOf(db, key),
 		categoriesOf(db, key),
@@ -208,6 +207,7 @@ export async function getIssueDetailRows(ctx: AppContext, key: string, number: n
 	]);
 
 	const project = checkProjectAccess(ctx, access);
+	const assignable = toAssignable(assignableRows);
 	const [row] = issueRows;
 	if (!row) throw new AppError('not_found', '課題が見つかりません');
 

@@ -85,4 +85,30 @@ describe('migrations', () => {
 			{ project_id: 'p2', status: 'todo', n: 1 }
 		]);
 	});
+
+	it('project_assignable: 既存のプロジェクトの候補を、有効な参加者と管理者で作る', async () => {
+		const client = createClient({ url: ':memory:' });
+		const sql = await applyBefore(client, '_project_assignable');
+		await client.executeMultiple(`
+			INSERT INTO user (id, name, email, role, disabled_at) VALUES
+				('admin', 'admin', 'admin@example.com', 'admin', NULL),
+				('both', 'both', 'both@example.com', 'admin', NULL),
+				('m1', 'm1', 'm1@example.com', 'member', NULL),
+				('off', 'off', 'off@example.com', 'member', 1795706994347),
+				('offadmin', 'offadmin', 'offadmin@example.com', 'admin', 1795706994347);
+			INSERT INTO project (id, key, name) VALUES ('p1', 'ACME', 'ACME'), ('p2', 'BETA', 'BETA');
+			INSERT INTO project_member (project_id, user_id) VALUES ('p1', 'both'), ('p1', 'm1'), ('p1', 'off');
+		`);
+		await client.executeMultiple(sql);
+		const { rows } = await client.execute(
+			'SELECT project_id, users FROM project_assignable ORDER BY project_id'
+		);
+		const user = (id: string) => ({ id, name: id });
+		expect(
+			rows.map((r) => ({ project_id: r.project_id, users: JSON.parse(String(r.users)) }))
+		).toEqual([
+			{ project_id: 'p1', users: [user('admin'), user('both'), user('m1')] },
+			{ project_id: 'p2', users: [user('admin'), user('both')] }
+		]);
+	});
 });

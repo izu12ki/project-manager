@@ -28,7 +28,8 @@ import { countQuery, onlyStatusFilter, pageIdsCond, statusCountQuery } from './i
 import { customFieldsQuery, listCustomFields, toCustomFieldDef } from './custom-fields';
 import { cachedByKey, checkProjectAccess, ofProject, projectAccessRead } from './project-access';
 import { listIssueTypes, listMilestones, listCategories, listStatuses } from './issue-fields';
-import { listAssignableUsers, listProjects, requireProject, type ProjectRow } from './projects';
+import { listProjects, requireProject, type ProjectRow } from './projects';
+import { assignableUsersRead, toAssignable } from './assignable-cache';
 
 export const projectUrl = (ctx: AppContext, key: string) =>
 	`${ctx.baseUrl.replace(/\/$/, '')}/projects/${key}`;
@@ -48,7 +49,7 @@ export async function getProjectDetail(ctx: AppContext, key: string) {
 		listIssueTypes(ctx, key),
 		listCategories(ctx, key),
 		listMilestones(ctx, key),
-		listAssignableUsers(ctx.db, p.id),
+		ctx.readBatch([assignableUsersRead(ctx.db, p.key)]).then(([rows]) => toAssignable(rows)),
 		listCustomFields(ctx, key)
 	]);
 	return {

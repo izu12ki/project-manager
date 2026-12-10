@@ -1,12 +1,13 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mentionToken } from '#lib/mentions.ts';
+import { uuidv7 } from 'uuidv7';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
 import { comment, issue, notification, user, userIntegration } from '../db/schema';
 import { createIssue } from '../services/issues';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
-import { notify, notifyBulk, type NotifyInput } from '.';
+import { eventUserIds, notify, notifyBulk, type NotifyInput } from '.';
 
 describe('notify (in-app)', () => {
 	let db: DB;
@@ -585,5 +586,32 @@ describe('notify (email)', () => {
 		expect(base.sent[0].text).toContain(
 			`http://localhost:5173/projects/ACME?assignee=${member.id}`
 		);
+	});
+});
+
+describe('eventUserIds', () => {
+	it('eventUserIds はイベントで担当・メンションされた人を重複なく返す', () => {
+		// メンションの ID は UUID の形でないと拾わない
+		const [a, b, c, d, e, f] = Array.from({ length: 6 }, () => uuidv7());
+		const t = (id: string) => mentionToken({ id, name: 'x' });
+		expect(
+			eventUserIds([
+				{ kind: 'issue_created', assigneeIds: [a], priority: 'medium', description: t(b) }
+			])
+		).toEqual([a, b]);
+		expect(eventUserIds([{ kind: 'assignees_added', assigneeIds: [c] }])).toEqual([c]);
+		expect(eventUserIds([{ kind: 'commented', commentId: 'x', body: t(d) }])).toEqual([d]);
+		expect(
+			eventUserIds([
+				{ kind: 'mentions_added', commentId: null, before: t(e), after: `${t(e)} ${t(f)}` }
+			])
+		).toEqual([f]);
+		expect(eventUserIds([{ kind: 'status_changed', from: 'todo', to: 'done' }])).toEqual([]);
+		expect(
+			eventUserIds([
+				{ kind: 'assignees_added', assigneeIds: [a] },
+				{ kind: 'commented', commentId: 'x', body: t(a) }
+			])
+		).toEqual([a]);
 	});
 });

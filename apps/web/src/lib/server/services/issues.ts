@@ -610,7 +610,10 @@ export async function listBoard(
 	return { statuses, columns, totals, milestones };
 }
 
-/** カードの名前に使う、プロジェクトの種別（テンプレートは読まない）とカテゴリー（categoriesQuery と同じ並び） */
+/**
+ * カードの名前に使う、プロジェクトの種別（テンプレートは読まない）とカテゴリー。カテゴリーは categoriesQuery と同じ並び
+ * （作成日時・ID）にするが、文では並べ替えない（並べ替えた行も D1 の読み取りに数えられる）。並べ替えは boardCardNamer で行う
+ */
 const boardTypesRead = cachedByKey((db, of) =>
 	db
 		.select({ id: issueType.id, name: issueType.name, color: issueType.color })
@@ -619,10 +622,9 @@ const boardTypesRead = cachedByKey((db, of) =>
 );
 const boardCategoriesRead = cachedByKey((db, of) =>
 	db
-		.select({ id: category.id, name: category.name })
+		.select({ id: category.id, name: category.name, createdAt: category.createdAt })
 		.from(category)
 		.where(of(category.projectId))
-		.orderBy(asc(category.createdAt), asc(category.id))
 );
 
 /**
@@ -636,7 +638,7 @@ async function boardCardNamer(
 	rows: BoardCardRow[],
 	known: {
 		types: { id: string; name: string; color: ColorName }[];
-		categories: { id: string; name: string }[];
+		categories: { id: string; name: string; createdAt: Date }[];
 		milestones: MilestoneRow[];
 		users: AssignableUser[];
 	}
@@ -644,6 +646,9 @@ async function boardCardNamer(
 	const typeOf = new Map(known.types.map((t) => [t.id, t]));
 	const milestoneName = new Map(known.milestones.map((m) => [m.id, m.name]));
 	const userName = new Map(known.users.map((u) => [u.id, u.name]));
+	const categories = known.categories.toSorted(
+		(a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1)
+	);
 	const unknown = [...new Set(rows.flatMap((r) => r.assigneeIds))].filter(
 		(id) => !userName.has(id)
 	);
@@ -669,7 +674,7 @@ async function boardCardNamer(
 			milestoneName: (row.milestoneId ? milestoneName.get(row.milestoneId) : undefined) ?? null,
 			assigneeNames: row.assigneeIds.flatMap((id) => userName.get(id) ?? []),
 			categoryNames:
-				ids.size === 0 ? [] : known.categories.filter((c) => ids.has(c.id)).map((c) => c.name)
+				ids.size === 0 ? [] : categories.filter((c) => ids.has(c.id)).map((c) => c.name)
 		};
 	};
 }

@@ -476,11 +476,12 @@ describe('issues', () => {
 	describe('カンバンのカード', () => {
 		it('カードの名前: 種別の名前と色、マイルストーン、親の番号、担当者は指定の順、カテゴリーはプロジェクトの並び', async () => {
 			await createIssueType(as(admin), 'ACME', { name: 'T', color: 'blue' });
-			await createCategory(as(admin), 'ACME', { name: 'C1' });
+			// カテゴリーの並びは作った順（名前の順ではない）
 			await createCategory(as(admin), 'ACME', { name: 'C2' });
+			await createCategory(as(admin), 'ACME', { name: 'C1' });
 			await createMilestone(as(admin), 'ACME', { name: 'v1' });
 			const type = (await listIssueTypes(as(admin), 'ACME')).find((t) => t.name === 'T')!;
-			const [c1, c2] = await listCategories(as(admin), 'ACME');
+			const [c2, c1] = await listCategories(as(admin), 'ACME');
 			const [v1] = await listMilestones(as(admin), 'ACME');
 			await createIssue(as(member), 'ACME', { title: '親' });
 			await createIssue(as(member), 'ACME', {
@@ -489,7 +490,7 @@ describe('issues', () => {
 				milestoneId: v1.id,
 				parentNumber: 1,
 				assigneeIds: [member.id, admin.id],
-				categoryIds: [c2.id, c1.id]
+				categoryIds: [c1.id, c2.id]
 			});
 			const { columns } = await listBoard(as(member), 'ACME');
 			expect(columns.todo.find((c) => c.number === 2)).toMatchObject({
@@ -498,7 +499,7 @@ describe('issues', () => {
 				milestoneName: 'v1',
 				parentNumber: 1,
 				assigneeNames: [member.name, admin.name],
-				categoryNames: ['C1', 'C2']
+				categoryNames: ['C2', 'C1']
 			});
 			expect(columns.todo.find((c) => c.number === 1)).toMatchObject({
 				typeName: null,

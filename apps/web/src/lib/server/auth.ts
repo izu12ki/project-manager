@@ -9,6 +9,14 @@ import type { Mailer } from './mailer';
 import { resetPasswordMail } from './mailer/templates';
 import { hashPasswordKey, verifyPasswordKey } from './password';
 
+// メールのリンクは画面（/reset-password）へ直接向ける。better-auth の
+// /api/auth/reset-password/<token> を経由すると、静的シェルへ切り替えた後はブラウザの遷移が
+// Worker に届かない。トークンの持ち主は画面の load が調べる。
+// （better-auth のそのエンドポイントは API としては残るが、メールからは使わない）
+export function resetPasswordUrl(baseUrl: string, token: string): string {
+	return `${baseUrl.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
+}
+
 export function createAuth(
 	env: Pick<AppEnv, 'BETTER_AUTH_SECRET' | 'BETTER_AUTH_URL'>,
 	db: DB,
@@ -35,10 +43,13 @@ export function createAuth(
 			password: { hash: hashPasswordKey, verify: verifyPasswordKey },
 			revokeSessionsOnPasswordReset: true,
 			resetPasswordTokenExpiresIn: 3600,
-			sendResetPassword: async ({ user: u, url }) => {
+			sendResetPassword: async ({ user: u, token }) => {
 				opts.waitUntil(
 					opts.mailer
-						.send({ to: u.email, ...resetPasswordMail({ url }) })
+						.send({
+							to: u.email,
+							...resetPasswordMail({ url: resetPasswordUrl(env.BETTER_AUTH_URL, token) })
+						})
 						.catch((e) => console.error('reset password mail failed', e))
 				);
 			}

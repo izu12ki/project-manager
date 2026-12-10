@@ -4,7 +4,10 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
-		<script nonce="%sveltekit.nonce%">
+		<!-- 画面のアイコンは静的な枠に書く。JS が描いてから足すと、ブラウザはその前に /favicon.ico を取りにいき、
+		     それが Worker に届く（ログインしていなければ、ログイン画面への転送と転送先の画面の 2 回） -->
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<script>
 			// 描画前にテーマと文字の大きさを確定させてちらつきを防ぐ（テーマの保存値がなければ OS 設定に従う）
 			(function () {
 				var t = null;
@@ -27,9 +30,50 @@
 			rel="stylesheet"
 			href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;600;700&display=swap"
 		/>
+		<style>
+			/* 画面を直接開いたとき、JS が画面を描くまでの読み込み中の表示。静的な枠は空なので、何も出ないと止まって見える。
+			   遷移のバー（NavProgress）と同じ見た目で、すぐ描けたときはちらつかないよう 120ms 後から出す。
+			   kit は画面を描いても枠の中身を消さないので、ルートの +layout.svelte がマウントで消す */
+			.boot-progress {
+				position: fixed;
+				top: 0;
+				left: 0;
+				z-index: 100;
+				height: 2px;
+				width: 100%;
+				background: var(--primary);
+				transform-origin: left;
+				opacity: 0;
+				animation:
+					boot-show 0s 120ms forwards,
+					boot-grow 8s 120ms cubic-bezier(0.1, 0.7, 0.2, 1) both;
+				pointer-events: none;
+			}
+			@keyframes boot-show {
+				to {
+					opacity: 1;
+				}
+			}
+			@keyframes boot-grow {
+				from {
+					transform: scaleX(0.08);
+				}
+				to {
+					transform: scaleX(0.92);
+				}
+			}
+		</style>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
-		<div style="display: contents">%sveltekit.body%</div>
+		<div style="display: contents">
+			<div
+				id="boot-progress"
+				class="boot-progress"
+				role="progressbar"
+				aria-label="読み込み中"
+			></div>
+			%sveltekit.body%
+		</div>
 	</body>
 </html>

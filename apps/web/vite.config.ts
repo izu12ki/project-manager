@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { inlineScriptHashes } from '#lib/csp-hash.ts';
 
 // SvelteKit の runtime/server の一部はモジュールの評価時に node:fs・node:util などを読み込む。
 // Worker の起動（グローバルスコープ）でその分の CPU を使うので、最初に使うときまで遅らせる。
@@ -96,6 +98,13 @@ function lazyKitBuiltins(): Plugin {
 	};
 }
 
+// app.html のインラインスクリプト（テーマと文字の大きさ）を CSP で許すハッシュ。スクリプトを直しても追従するよう、
+// ビルドのたびに app.html から計算する。値は引用符付き（'sha256-…'）で、SvelteKit はそのまま CSP に出す。
+// SvelteKit の型は引用符の無い形しか受けないので、型だけ合わせる
+const APP_HTML_SCRIPTS = inlineScriptHashes(
+	readFileSync(new URL('./src/app.html', import.meta.url), 'utf8')
+) as `sha256-${string}`[];
+
 export default defineConfig({
 	plugins: [
 		lazyKitBuiltins(),
@@ -108,12 +117,15 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			adapter: adapter(),
-			// スクリプトは自サイトと、SvelteKit がページごとに nonce を付けたインラインのものだけ実行する
+			// スクリプトは自サイトと、ハッシュで許したインラインのもの（SvelteKit の起動スクリプトと app.html のスクリプト）だけ
+			// 実行する。画面は静的な枠（index.html）で、SvelteKit がプリレンダーとして描くので nonce は使えない（ビルドが失敗する）。
+			// ハッシュ方式なら、SvelteKit は起動スクリプトのハッシュを入れた <meta> の CSP を枠に入れる
 			csp: {
+				mode: 'hash',
 				directives: {
 					'default-src': ['self'],
-					'script-src': ['self'],
-					// style 属性（style: ディレクティブ・エディタ・ドラッグ）が多く、nonce では許せないので inline を許す
+					'script-src': ['self', ...APP_HTML_SCRIPTS],
+					// style 属性（style: ディレクティブ・エディタ・ドラッグ）が多く、nonce やハッシュでは許せないので inline を許す
 					'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
 					'font-src': ['self', 'https://fonts.gstatic.com'],
 					// Markdown には外部の画像も書ける。blob: は絵文字登録のプレビュー
@@ -121,7 +133,10 @@ export default defineConfig({
 					'object-src': ['none'],
 					'base-uri': ['self'],
 					'form-action': ['self'],
-					// ほかのサイトのフレームには埋め込ませない（クリックジャッキング対策）
+					// ほかのサイトのフレームには埋め込ませない（クリックジャッキング対策）。<meta> の CSP では効かないので、
+					// SvelteKit は枠の <meta> からは外す。静的な枠には _headers で付ける。ここに残すのは、Worker が描く画面
+					// （Sec-Fetch-Mode を送らないブラウザで直接開いたときなど、静的な配信が枠を返さず Worker に届いたもの）の
+					// CSP のヘッダーに付けるため
 					'frame-ancestors': ['none']
 				}
 			}

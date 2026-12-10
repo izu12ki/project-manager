@@ -12,8 +12,11 @@ import {
 	type Response,
 	type Route
 } from '@playwright/test';
+import { inlineScriptHashes } from '#lib/csp-hash.ts';
 
 // 1x1 の透明 PNG
+/** E2E でアップロードする PDF。ダウンロードしたファイルの中身がこのバイト列と同じか確かめる */
+const SPEC_PDF = Buffer.from('%PDF-1.4\n%%EOF\n');
 const PNG = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
 	'base64'
@@ -107,22 +110,6 @@ async function answerUnreadCountLate(page: Page) {
 		await page.unroute('**/getUnreadCount', count);
 		await page.unroute('**/readIssueNotifications', markRead);
 	};
-}
-
-/** スクリプトの読み込み前（ハイドレーション前）に入力しても、読み込み後に入力が消えずにログインできる */
-async function loginBeforeHydration(page: Page, email: string) {
-	const restore = await slowDown(page, '**/_app/immutable/**/*.js', 1000);
-	await page.goto('/login', { waitUntil: 'domcontentloaded' });
-	await page.getByLabel('メールアドレス').fill(email);
-	await page.getByLabel('パスワード').fill(PW);
-	// 読み込み前に送ると鍵が付かないので、送信ボタンは押せない
-	await expect(page.getByRole('button', { name: 'ログイン' })).toBeDisabled();
-	await page.waitForLoadState('networkidle');
-	await restore();
-	await expect(page.getByLabel('メールアドレス')).toHaveValue(email);
-	await expect(page.getByLabel('パスワード')).toHaveValue(PW);
-	await page.getByRole('button', { name: 'ログイン' }).click();
-	await expect(page).toHaveURL(HOME);
 }
 
 /**
@@ -281,14 +268,43 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await watchProblems(page.context(), problems);
 
 	// 1. 初期セットアップ
-	// CSP: スクリプトは自サイトと nonce 付きのものだけ。ほかのサイトのフレームには埋め込ませない
-	const loginRes = await page.request.get('/login');
-	const csp = loginRes.headers()['content-security-policy'];
-	expect(csp).toMatch(/script-src 'self' 'nonce-[^']+'/);
-	expect(csp).toContain("frame-ancestors 'none'");
-	expect(loginRes.headers()['x-content-type-options']).toBe('nosniff');
-	await page.goto('/login');
+	// 画面を直接開くと、Worker ではなく静的な枠が返る。枠のヘッダー（_headers）: ほかのサイトのフレームには埋め込ませず、
+	// 種類の推測をさせず、ブラウザに保存させない（ログアウトの後の「戻る」で枠を取り直させる）。
+	// CSP が frame-ancestors だけなので、Worker が描いた画面（SvelteKit の CSP が付く）ではない
+	const loginRes = await page.goto('/login');
+	expect(loginRes?.headers()['content-security-policy']).toBe("frame-ancestors 'none'");
+	expect(loginRes?.headers()['x-content-type-options']).toBe('nosniff');
+	expect(loginRes?.headers()['cache-control']).toBe('no-store');
+	// 枠の <meta> の CSP: スクリプトは自サイトと、ハッシュで許したインラインのもの（SvelteKit の起動スクリプトと
+	// app.html のテーマ・文字の大きさのスクリプト）だけ。'unsafe-inline' では許さない
+	const metaCsp = await page
+		.locator('meta[http-equiv="content-security-policy"]')
+		.getAttribute('content');
+	const scriptSrc = metaCsp?.split(';').find((d) => d.trim().startsWith('script-src '));
+	expect(scriptSrc).toContain("script-src 'self'");
+	expect(scriptSrc).toContain("'sha256-");
+	expect(scriptSrc).not.toContain("'unsafe-inline'");
+	for (const hash of inlineScriptHashes(
+		await readFile(new URL('../src/app.html', import.meta.url), 'utf8')
+	)) {
+		expect(scriptSrc).toContain(hash);
+	}
+	// 画面のアイコンは枠の HTML に最初から書いてあり、静的配信から返る。JS が描いてから足すと、ブラウザはその前に
+	// /favicon.ico を取りにいき、Worker に届く（ログインしていなければ、ログイン画面への転送と転送先の画面の 2 回）。
+	// ブラウザのアイコンの読み込みは page.on('request') に出ない（headless では読み込みもしない）ので、枠の HTML と
+	// アイコンの応答で確かめる。ログインしていなくても転送されない（Worker を通らない）こと
+	expect(await loginRes?.text()).toContain('<link rel="icon" href="/favicon.svg"');
+	const icon = await page.request.get('/favicon.svg', { maxRedirects: 0 });
+	expect(icon.status()).toBe(200);
+	expect(icon.headers()['content-type']).toContain('image/svg+xml');
+	// Worker が画面の URL に答えたとき（Sec-Fetch-Mode を送らない読み込み。page.request もそう）は、SvelteKit の
+	// CSP のヘッダーが付き、フレームへの埋め込みもそこで断る
+	expect((await page.request.get('/login')).headers()['content-security-policy']).toContain(
+		"frame-ancestors 'none'"
+	);
+	// 読み込み中の表示（app.html）は、画面を描いたら消える
 	await expect(page).toHaveURL(/\/setup/);
+	await expect(page.locator('#boot-progress')).toHaveCount(0);
 	await page.getByLabel('名前').fill('管理者');
 	await page.getByLabel('メールアドレス').fill('admin@example.com');
 	await page.getByLabel('パスワード').fill(PW);
@@ -479,6 +495,19 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(
 		page.getByRole('region', { name: '添付ファイル' }).getByRole('link', { name: 'screen.png' })
 	).toBeVisible();
+	// 画像は新しいタブで開き、直接開いたときの表示画面（画像と同じ URL）が出る
+	const [imageTab] = await Promise.all([
+		page.context().waitForEvent('page'),
+		page
+			.getByRole('region', { name: '添付ファイル' })
+			.getByRole('link', { name: 'screen.png' })
+			.click()
+	]);
+	await expect(imageTab).toHaveURL(/\/projects\/ACME\/attachments\/[0-9a-f-]{36}$/);
+	const imageOnTab = imageTab.locator('img[alt="screen.png"]');
+	await expect(imageOnTab).toBeVisible();
+	await expect.poll(() => imageOnTab.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+	await imageTab.close();
 
 	// 5b. 添付 API: アップロード → 配信ヘッダ（HTML は必ずダウンロード）→ 存在しない ID は 404
 	const up = await page.request.post('/projects/ACME/attachments', {
@@ -530,6 +559,27 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fissues%2F1$/);
 	await expect(page.getByRole('heading', { name: 'ログイン' })).toBeVisible();
 	await expect(page.getByTestId('user-menu-trigger')).toBeHidden();
+	// ログインしていない人がブックマークから開く: 読み込み直しを繰り返さず、ログイン画面に 1 回で着く。
+	// 戻るボタンでボードに戻って（またログイン画面へ飛ばされて）閉じ込められないよう、移動は replace にしている
+	await page.goto('/projects/ACME/board');
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fboard$/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fissues%2F1$/);
+	// ログインすると、ブックマークした画面へ戻る
+	await page.goto('/projects/ACME/board');
+	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME%2Fboard$/);
+	await page.getByLabel('メールアドレス').fill('admin@example.com');
+	await page.getByLabel('パスワード').fill(PW);
+	await page.getByRole('button', { name: 'ログイン' }).click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/board$/);
+	// ログインしていても、画面を直接開いたときの HTML は静的な枠で、Worker に来ない（CSP が _headers の
+	// frame-ancestors だけ。Worker が描いた画面なら SvelteKit の CSP になる）。データはブラウザが取って描く
+	for (const path of ['/projects/ACME', '/projects/ACME/issues/1', '/projects/ACME/board']) {
+		const res = await page.goto(path);
+		expect(res?.headers()['content-security-policy']).toBe("frame-ancestors 'none'");
+		await expect(page.getByTestId('user-menu-trigger')).toBeVisible();
+	}
+	await logout(page);
 
 	// 6. メンバーが登録し、ゲストを担当者にする
 	await acceptInvite(page, memberUrl, '開発 花子');
@@ -720,7 +770,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByTestId('attach-input').setInputFiles({
 		name: 'spec.pdf',
 		mimeType: 'application/pdf',
-		buffer: Buffer.from('%PDF-1.4\n%%EOF\n')
+		buffer: SPEC_PDF
 	});
 	await expect(mentionBody.locator('.upload-placeholder')).toHaveText('アップロード中: spec.pdf');
 	await expect(page.getByRole('button', { name: 'Markdown ソースのまま編集' })).toBeDisabled();
@@ -742,9 +792,29 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('button', { name: '起票する' }).first().click();
 	await expect(page.getByRole('heading', { name: 'トップページ改修' })).toBeVisible();
 	await expect(page.locator('.markdown img[alt="drop.png"]')).toBeVisible();
+	const attachmentsRegion = page.getByRole('region', { name: '添付ファイル' });
+	// 画像以外は、リンクではなくボタンで JS からダウンロードする（直接開く扱いだと静的な枠が保存されうる）
 	await expect(
-		page.getByRole('region', { name: '添付ファイル' }).getByRole('link', { name: 'spec.pdf' })
+		attachmentsRegion.getByRole('button', { name: 'spec.pdf', exact: true })
 	).toBeVisible();
+	const [download] = await Promise.all([
+		page.waitForEvent('download'),
+		attachmentsRegion.getByRole('button', { name: 'spec.pdf', exact: true }).click()
+	]);
+	expect(download.suggestedFilename()).toBe('spec.pdf');
+	expect(await readFile((await download.path())!)).toEqual(SPEC_PDF);
+	// リンクを直接開く（新しいタブ・Slack に貼ったリンクなど）と、ファイル名とダウンロードのボタンの画面が出る
+	const pdfHref = await page.locator('.markdown a', { hasText: 'spec.pdf' }).getAttribute('href');
+	expect(pdfHref).toMatch(/^\/projects\/ACME\/attachments\/[0-9a-f-]{36}$/);
+	await page.goto(pdfHref!);
+	await expect(page.getByRole('heading', { name: 'spec.pdf' })).toBeVisible();
+	const [direct] = await Promise.all([
+		page.waitForEvent('download'),
+		page.getByRole('button', { name: 'ダウンロード' }).click()
+	]);
+	expect(direct.suggestedFilename()).toBe('spec.pdf');
+	expect(await readFile((await direct.path())!)).toEqual(SPEC_PDF);
+	await page.goBack();
 
 	// 課題詳細にはプロジェクトのタブがないので、一覧から入る
 	await page.goto('/projects/ACME');
@@ -804,7 +874,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page.locator('.days [data-date]').first()).toHaveAttribute('data-date', jstDay(1));
 	// ログアウトの後に「戻る」を押しても、ログイン中の画面をブラウザのキャッシュから出さず、ログイン画面にする
 	await page.goto('/projects/ACME');
-	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない（サイドバーはサーバーで描いた件数）
+	// 6 の自分の更新（コメント・日付の調整）では、自分のウォッチは未読にならない（サイドバーはレイアウトのデータで届いた件数）
 	await expect(page.getByRole('link', { name: /ウォッチ中/ })).toBeVisible();
 	await expect(page.getByTestId('watch-unread-badge')).toBeHidden();
 	await logout(page);
@@ -812,7 +882,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(page).toHaveURL(/\/login\?redirectTo=%2Fprojects%2FACME$/);
 
 	// 7. ゲストがカンバンで進行中へ移動
-	await loginBeforeHydration(page, 'guest@example.com');
+	await login(page, 'guest@example.com');
 
 	// 7a. ゲストに「担当」と「メンション」の 2 件が届いている
 	const badge = page.getByTestId('unread-badge');
@@ -853,7 +923,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('link', { name: 'ログインできない' }).click();
 	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/1$/);
 	await expect(page.locator('.markdown').getByText('開き直しの確認')).toBeVisible();
-	// 次の画面へ移ると未読数を取り直す。開き直した課題の通知は既読なので、バッジは出ない
+	// 開き直した課題の通知は既読になり、サイドバーの未読数には既読にした後の件数が入る（IssueView）。
+	// 通知の画面へ移っても、バッジは出ない
 	await page.getByRole('link', { name: /通知/ }).click();
 	await expect(page).toHaveURL(/\/notifications$/);
 	await expect(
@@ -969,14 +1040,14 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await commentToggle.click();
 	await expect(commentToggle).toHaveAttribute('aria-pressed', 'false');
 	const attachmentList = page.getByRole('region', { name: '添付ファイル' });
-	await expect(attachmentList.getByRole('link', { name: 'spec.pdf' })).toBeVisible();
+	await expect(attachmentList.getByRole('button', { name: 'spec.pdf', exact: true })).toBeVisible();
 
 	// 8b. 自分の添付を削除できる
 	await attachmentList.getByRole('button', { name: 'spec.pdf を削除' }).click();
 	const deleteDialog = page.getByRole('alertdialog', { name: '添付ファイルの削除' });
 	await expect(deleteDialog).toContainText('「spec.pdf」を削除してよろしいですか？');
 	await deleteDialog.getByRole('button', { name: '添付ファイルを削除する' }).click();
-	await expect(attachmentList.getByRole('link', { name: 'spec.pdf' })).toBeHidden();
+	await expect(attachmentList.getByRole('button', { name: 'spec.pdf', exact: true })).toBeHidden();
 
 	// 8c. ゲストは他の人が起票した課題もタイムラインで動かせる
 	await page.goto('/projects/ACME/timeline');
@@ -1051,10 +1122,7 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(sheet2.getByLabel('開始日')).toHaveValue(jstDay(4));
 	// 別のタブで優先度を変えても、シートは古い優先度のまま
 	const other = await page.context().newPage();
-	// ハイドレーション前に選んだ値は描画で戻されるので、ハイドレーション後にブラウザが取るコメントを待ってから選ぶ
-	const otherReady = other.waitForResponse((r) => r.url().includes('/getComments'));
 	await other.goto('/projects/ACME/issues/2');
-	await otherReady;
 	await other.getByLabel('優先度').selectOption({ label: '緊急' });
 	await other.getByRole('button', { name: '保存' }).click();
 	await expect(other.getByText('保存しました')).toBeVisible();
@@ -1600,8 +1668,10 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await expect(viewerPage.getByRole('link', { name: '子課題を追加' })).toHaveCount(0);
 	await expect(viewerPage.getByLabel('ステータス')).toBeDisabled();
 	await expect(viewerPage.getByRole('button', { name: 'ウォッチする' })).toBeDisabled();
-	// URL を直接開いても起票画面は出ない
-	expect((await viewerPage.goto('/projects/ACME/issues/new'))?.status()).toBe(404);
+	// URL を直接開いても起票画面は出ない。直接開いた応答はいつも静的な枠（200）なので、描いた画面で確かめる
+	await viewerPage.goto('/projects/ACME/issues/new');
+	await expect(viewerPage.getByRole('heading', { name: '404' })).toBeVisible();
+	await expect(viewerPage.getByLabel('タイトル')).toHaveCount(0);
 	// アカウント設定も変えられない（共用のパスワードを変えて他の人を締め出させない）
 	await viewerPage.goto('/account');
 	await expect(viewerPage.getByText('このアカウントは閲覧専用のため')).toBeVisible();
@@ -1649,13 +1719,6 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	});
 	expect(renamed.status()).toBe(404);
 	await stale.close();
-	// パスワード再設定メールのリンクは better-auth に届く（不正なトークンはエラー付きで転送される）
-	const resetLink = await page.request.get(
-		'/api/auth/reset-password/invalid-token?callbackURL=%2Freset-password',
-		{ maxRedirects: 0 }
-	);
-	expect(resetLink.status()).toBe(302);
-	expect(resetLink.headers()['location']).toContain('INVALID_TOKEN');
 	// パスワードは変わっていない
 	const viewerAgain = await browser.newPage({ baseURL });
 	await watchProblems(viewerAgain.context(), problems);
@@ -2061,6 +2124,11 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('button', { name: 'パスワードを再設定' }).click();
 	await expect(page).toHaveURL(/\/login$/);
 	await login(page, 'member@example.com', 'reset-password-1');
+	// 不正なトークンのリンクは、無効だとわかる表示になる
+	await logout(page);
+	await page.goto('/reset-password?token=invalid');
+	await expect(page.getByText('リンクが無効か期限切れです')).toBeVisible();
+	await login(page, 'member@example.com', 'reset-password-1');
 
 	// 16. パスワード変更で現在のパスワードを 5 回間違えると、しばらく試せない（盗んだセッションでの総当たり対策）
 	const changeWith = (currentPasswordKey: string) =>
@@ -2083,4 +2151,68 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	}
 
 	expect(problems).toEqual([]);
+});
+
+// 未読数は最初の画面のデータで届き、取り直しは 1 分に 1 回まで（Workers の無料プランの 1 日のリクエスト数を使いすぎない）。
+// main-flow の時計に影響させないよう、新しいブラウザコンテキストで時計を差し替える。main-flow が作ったメンバー（パスワードは再設定後のもの）と課題を使う
+test('サイドバーの未読数は最初の画面のデータで届き、取り直しは 1 分に 1 回まで', async ({
+	browser,
+	baseURL
+}) => {
+	const context = await browser.newContext({ baseURL });
+	await context.clock.install();
+	const page = await context.newPage();
+	let counts = 0;
+	page.on('request', (r) => {
+		if (r.url().includes('/getUnreadCount')) counts++;
+	});
+	await login(page, 'member@example.com', 'reset-password-1');
+	const badge = page.getByTestId('unread-badge');
+	const before = (await badge.isVisible()) ? Number(await badge.innerText()) : 0;
+
+	// ログイン直後の画面と、一覧 → ボード → 自分の課題と移る間は、取りにいかない
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	await page.getByRole('link', { name: 'ボード' }).click();
+	await expect(page).toHaveURL(/\/projects\/ACME\/board$/);
+	await page.getByRole('link', { name: '自分の課題' }).click();
+	await expect(page).toHaveURL(/\/issues$/);
+	expect(counts).toBe(0);
+
+	// 別のユーザーが通知を増やす
+	const other = await browser.newContext({ baseURL });
+	const adminPage = await other.newPage();
+	await login(adminPage, 'admin@example.com');
+	await adminPage.goto('/projects/ACME/issues/1');
+	await adminPage.getByRole('textbox', { name: 'コメントを追加' }).fill('未読数の取り直しの確認');
+	await adminPage.getByRole('button', { name: 'コメントする' }).click();
+	await expect(adminPage.locator('.markdown').getByText('未読数の取り直しの確認')).toBeVisible();
+	await other.close();
+
+	// 1 分たつ前に移っても取りにいかず、バッジは増えない
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	expect(counts).toBe(0);
+	if (before > 0) await expect(badge).toHaveText(String(before));
+	else await expect(badge).toBeHidden();
+
+	// 1 分たった後の最初の移動で 1 回取りにいき、続けて移っても増えない
+	await page.clock.fastForward('01:01');
+	await page.getByRole('link', { name: '自分の課題' }).click();
+	await expect(page).toHaveURL(/\/issues$/);
+	await expect(badge).toHaveText(String(before + 1));
+	expect(counts).toBe(1);
+	await page
+		.locator('aside')
+		.getByRole('link', { name: /ACME サイト改修/ })
+		.click();
+	await expect(page).toHaveURL(/\/projects\/ACME$/);
+	expect(counts).toBe(1);
+	await context.close();
 });

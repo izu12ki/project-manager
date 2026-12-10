@@ -1,10 +1,11 @@
 <script lang="ts">
 	import './layout.css';
-	import favicon from '#lib/assets/favicon.svg';
 	import { afterNavigate, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ChevronRight, PanelLeft } from '@lucide/svelte';
+	import { goToLogin } from '#lib/login-url.ts';
 	import AppSidebar from '#lib/components/AppSidebar.svelte';
 	import NavProgress from '#lib/components/NavProgress.svelte';
 	import TactLogo from '#lib/components/TactLogo.svelte';
@@ -15,17 +16,25 @@
 
 	let { data, children }: LayoutProps = $props();
 
+	// 静的な枠の読み込み中の表示（app.html）。kit は画面を描いても枠の中身を消さないので、最初の描画で消す
+	onMount(() => document.getElementById('boot-progress')?.remove());
+
 	const isMobile = new MediaQuery('max-width: 767px');
 	let sidebarOpen = $state(true);
 	let mobileOpen = $state(false);
 	afterNavigate(() => (mobileOpen = false));
 
-	// 開いたままの画面で、セッション切れ（別のタブでのログアウト・無効化・期限切れ）に画面の関数の読み込みで
-	// 気づくと、サーバーは 401 を返す（hooks.server.ts）。ページごと読み込み直し、サーバーにログイン画面へ転送させる。
+	// セッション切れ（別のタブでのログアウト・無効化・期限切れ）の後に画面のデータ（__data.json）を読むと、
+	// サーバーは 401 を返す（hooks.server.ts）。ページを読み込んだ直後の読み込みなら、kit はそれをエラーの画面として
+	// 描く（page.status が 401）ので、ここでログイン画面へ移る。同じ URL を読み込み直しても静的な枠がまた返るだけで、
+	// ログインにはたどり着けない。
+	// アプリ内の移動の読み込みが 401 のときは、kit は取り直してから移動先の URL をページごと読み込む（静的な枠が返る）。
+	// ログイン画面へ移るのは、その読み込みも 401 になってここに来たとき。
+	// `replace` なので、戻るボタンで同じ画面に戻って閉じ込められない。
 	// その間、残っているログイン中の人のデータでサイドバーを出さない
 	const signedOut = $derived(page.status === 401);
 	$effect(() => {
-		if (signedOut) location.href = page.url.href;
+		if (signedOut) goToLogin();
 	});
 
 	// load のデータ取得後（DOM 更新直前）に呼ばれる。ただし描画中に取得する（remote functions の query を
@@ -68,6 +77,8 @@
 		if (path === '/issues') return [{ label: '自分の課題' }];
 		if (path === '/watching') return [{ label: 'ウォッチ中' }];
 		if (path === '/emoji') return [{ label: 'カスタム絵文字' }];
+		if (/^\/projects\/[^/]+\/attachments\/[^/]+$/.test(path))
+			return [home, { label: '添付ファイル' }];
 		const project = page.data.project as { key: string; name: string } | undefined;
 		if (project) {
 			const base = `/projects/${project.key}`;
@@ -86,7 +97,6 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
 	<title>Tact</title>
 </svelte:head>
 
@@ -102,6 +112,7 @@
 		<AppSidebar
 			user={data.user}
 			projects={data.projects}
+			unread={data.unread}
 			{mobileOpen}
 			inert={isMobile.current && !mobileOpen}
 		/>

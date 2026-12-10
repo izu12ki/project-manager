@@ -37,21 +37,23 @@ D1 にはトランザクションが使えない、1 つのクエリのバイン
 
 Workers の無料プランは 1 リクエストの CPU 時間が 10ms までです。画面や services を変えたら、ローカルの wrangler dev でリクエストごとの CPU 時間と D1 の往復回数を測れます。
 
+画面の HTML は静的な枠で、Worker には届きません。画面を開いたときに Worker に届くのは、画面のデータ（`<画面のパス>/__data.json`）と画面の関数（`/_app/remote/…`）のリクエストです（`cpu-profile.ts` に画面のパスをそのまま渡すと、Worker がデータの入っていない枠を返す処理を測ることになります）。測る URL は、ブラウザの開発者ツールのネットワークの一覧から、クエリ文字列ごと写します（`__data.json` の `x-sveltekit-invalidated` は、読み込むレイアウトとページを表し、直接開いたときとアプリ内の移動で変わります）。
+
 ```bash
 cd apps/web
 pnpm perf:server data.sql      # ビルドして http://localhost:4174 で起動。data.sql を渡すと DB を作り直して流し込む
 # 別のシェルで
-node scripts/cpu-profile.ts --email you@example.com --password '...' / /projects/ACME /projects/ACME/issues/1
+node scripts/cpu-profile.ts --email you@example.com --password '...' '/projects/ACME/__data.json?x-sveltekit-invalidated=111'
 ```
 
 ```
    CPU  D1 往復  status  route
-  4.12ms       4     200  /projects/ACME
+  4.66ms       1     200  /projects/ACME/__data.json?x-sveltekit-invalidated=111
 ```
 
 - 各 route を 5 回温めてから 40 回実行し、V8 のプロファイラで取った CPU 時間の平均を出します。`--self`・`--incl` で関数ごとの内訳、`--save <prefix>` で Chrome DevTools で開ける `.cpuprofile` を書きます。`LOGIN` を route に書くとログインそのものを測ります。
 - 応答は圧縮させずに測ります（ローカルの workerd は gzip の圧縮を CPU 時間に含めますが、本番ではエッジが圧縮するので含まれません）。
-- 本番の CPU 時間の中央値は、ローカルとあまり変わりません。同じデータで同じリクエストを比べると本番はローカルの 0.5〜1.4 倍で、サーバーで画面を組み立てるリクエストは 1〜1.4 倍、軽いリクエストほど本番のほうが短くなりました。ただし本番は値がばらつき、1 割ほどのリクエストは中央値の 1.5〜2 倍になります。測った日によっても変わり、本番がローカルの 1.3〜3 倍になった日もありました（処理したデータセンターも違いました）。ローカルで 5ms 以下を目安にしてください。
+- 本番の CPU 時間の中央値は、ローカルとあまり変わりません。同じデータで同じリクエストを比べると本番はローカルの 0.5〜1.4 倍で、CPU 時間の長いリクエストは 1〜1.4 倍、軽いリクエストほど本番のほうが短くなりました。ただし本番は値がばらつき、1 割ほどのリクエストは中央値の 1.5〜2 倍になります。測った日によっても変わり、本番がローカルの 1.3〜3 倍になった日もありました（処理したデータセンターも違いました）。ローカルで 5ms 以下を目安にしてください。
 - D1 は 1 往復ごとに CPU 時間がかかります（ローカルで 0.25〜0.4ms）。1 つの画面の読み取りは 1 回の batch にまとめ、単体テストでは `roundTrips(db)`（`test-utils.ts`）で往復の回数を確かめます。読み取りの batch は `ctx.readBatch` で送ると、同じリクエストで同時に出た batch（レイアウトとページの load、remote query）が 1 往復にまとまります。書き込みは `ctx.db.batch` で送ります。
 
 ### 無料プランで確かめる

@@ -1,5 +1,4 @@
 <script lang="ts" generics="T extends TimelineIssue & { title: string; canEdit: boolean }">
-	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { DONE_STATUS, statusColor, statusName } from '#lib/labels.ts';
 	import {
@@ -9,7 +8,6 @@
 		CLICK_SLOP,
 		diffDays,
 		dragDelta,
-		firstRows,
 		monthLabel,
 		shortDate,
 		weekday,
@@ -32,17 +30,6 @@
 		selected?: number | null;
 	}
 	let { projectKey, groups, range, today, onsave, onopen, selected = null }: Props = $props();
-
-	// 最初の描画（サーバーでの描画と、ブラウザでのその引き継ぎ）では先頭の FIRST_ROWS 行だけを出し、描画の後に残りを出す。
-	// 課題の多いプロジェクトでは行が 300 件まであり、サーバーで HTML を組み立てる CPU 時間が Workers の無料プランの
-	// 10ms に効くため（手元の計測で、3,000 件のプロジェクトで約 1.3ms、HTML は 348KB → 160KB）。60 行あれば、ふつうの
-	// 画面の高さでは残りは見えない位置にある。ブラウザでも最初は同じ行数で描くので、サーバーの HTML と食い違わない
-	const FIRST_ROWS = 60;
-	let allRows = $state(false);
-	onMount(() => {
-		allRows = true;
-	});
-	const shownGroups = $derived(allRows ? groups : firstRows(groups, FIRST_ROWS));
 
 	/** 課題名の列幅。ドラッグで変えられ、ブラウザに記憶する */
 	const LABEL_W_DEFAULT = 240;
@@ -293,7 +280,7 @@
 					{/if}
 				</div>
 
-				{#each shownGroups as g (g.key)}
+				{#each groups as g (g.key)}
 					<div class="group">
 						{#if g.label !== null}
 							<div class="row group-head">
@@ -571,7 +558,7 @@
 	}
 	/*
 	 * 行の中の要素（数百行になる）は、svelte のスコープのクラスを付けない（.grid-wrap の下の :global）。
-	 * クラスの文字列だけで HTML が 60KB ほど増え、サーバーでの描画が延びるため。このコンポーネントの中に
+	 * 要素ごとにスコープのクラスが付き、行の数だけ DOM が大きくなるため。このコンポーネントの中に
 	 * 子のコンポーネントはないので、ここのクラスがほかの要素に当たることはない
 	 */
 	.grid-wrap :global {

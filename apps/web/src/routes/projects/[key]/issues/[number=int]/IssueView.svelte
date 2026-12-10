@@ -71,6 +71,7 @@
 	} from '#lib/custom-fields.ts';
 	import { toggleReactionIn } from '#lib/reactions.ts';
 	import { toast } from '#lib/toast.svelte.ts';
+	import { downloadUrl } from '#lib/download.ts';
 	import {
 		getAttachments,
 		getChanges,
@@ -87,7 +88,6 @@
 		updateComment
 	} from './issue.remote';
 	import { getUnreadCount } from '#lib/notifications.remote.ts';
-	import { browser } from '$app/env';
 	import { page } from '$app/state';
 
 	interface Props {
@@ -109,13 +109,11 @@
 	const post = $derived(postComment.for(`${projectKey}-${number}`));
 	// query は分けておき、コメントの更新では課題側を取り直さない
 	const detailQuery = $derived(getIssueDetail(ref));
-	// コメント・編集履歴・添付はサーバーの描画では取らず、ブラウザから別のリクエストで取る。
-	// コメントの Markdown の変換と描画は件数に比例して重く、1 回のリクエストにまとめると
-	// Workers Free の CPU 時間（10ms）を超えやすいため。
-	// 待たずに current で読むので、読み込み中はサーバーの描画とハイドレーションで同じ表示（読み込み中）になる
-	const commentsQuery = $derived(browser ? getComments(ref) : undefined);
-	const changesQuery = $derived(browser ? getChanges(ref) : undefined);
-	const attachmentsQuery = $derived(browser ? getAttachments(ref) : undefined);
+	// コメント・編集履歴・添付は課題側とは別のリクエストで取る。待たずに current で読み、課題側が届けば先に出す
+	// （コメントなどは届くまで読み込み中を出す）
+	const commentsQuery = $derived(getComments(ref));
+	const changesQuery = $derived(getChanges(ref));
+	const attachmentsQuery = $derived(getAttachments(ref));
 	// 開いた課題に自分宛ての未読（通知・ウォッチ）があれば既読にする（サイドバーの未読数はコマンドが取り直す）。
 	// なければリクエストを送らず、詳細と一緒に届いた未読数でサイドバーを更新する。課題ごとに 1 回だけ決める。
 	// kit は使わなくなった query の値を少しの間持つので、同じ課題を開き直すと前に表示した値がそのまま出る。
@@ -129,9 +127,9 @@
 			if (shownDetails.has(loaded)) {
 				untrack(() => {
 					void q.refresh();
-					void commentsQuery?.refresh();
-					void changesQuery?.refresh();
-					void attachmentsQuery?.refresh();
+					void commentsQuery.refresh();
+					void changesQuery.refresh();
+					void attachmentsQuery.refresh();
 				});
 				return;
 			}
@@ -148,31 +146,27 @@
 	 * query の取得を始めてから first を返す（query は current などを読んだときに取りにいく）。
 	 * 課題側を待った後で読むと、課題側が届くまで取得が始まらず、往復の長い環境では待ちが倍になる
 	 */
-	function startingAlso<T>(first: T, ...others: ({ loading: boolean } | undefined)[]): T {
-		untrack(() => others.forEach((q) => q?.loading));
+	function startingAlso<T>(first: T, ...others: { loading: boolean }[]): T {
+		untrack(() => others.forEach((q) => q.loading));
 		return first;
 	}
 	const detail = $derived(
 		await startingAlso(detailQuery, commentsQuery, changesQuery, attachmentsQuery)
 	);
-	const comments = $derived(commentsQuery?.current);
-	const changes = $derived(changesQuery?.current);
-	const attachments = $derived(attachmentsQuery?.current);
+	const comments = $derived(commentsQuery.current);
+	const changes = $derived(changesQuery.current);
+	const attachments = $derived(attachmentsQuery.current);
 	// コメントの Markdown はサーバーの CPU 時間を使わないよう、ブラウザで HTML にする
 	let renderMarkdown = $state<RenderMarkdown>();
 	let rendererFailed = $state(false);
-	if (browser) {
-		loadRenderer().then(
-			(render) => (renderMarkdown = render),
-			() => (rendererFailed = true)
-		);
-	}
+	loadRenderer().then(
+		(render) => (renderMarkdown = render),
+		() => (rendererFailed = true)
+	);
 	const activityLoaded = $derived(
 		comments !== undefined && changes !== undefined && renderMarkdown !== undefined
 	);
-	const activityFailed = $derived(
-		!!(commentsQuery?.error || changesQuery?.error) || rendererFailed
-	);
+	const activityFailed = $derived(!!(commentsQuery.error || changesQuery.error) || rendererFailed);
 	/**
 	 * コメントの本文の HTML。リアクションや投稿のたびにコメントを取り直すので、同じ本文は変換し直さない。
 	 * 課題キーをリンクにするプロジェクト（見られるもの）が変わったら作り直す
@@ -383,8 +377,7 @@
 		const user = { id: me.id, name: me.name };
 		try {
 			await reactToComment({ ...ref, commentId, emoji }).updates(
-				// リアクションはコメントを表示した後（ブラウザ）でしか押せないので query はある
-				commentsQuery!.withOverride((list) =>
+				commentsQuery.withOverride((list) =>
 					list.map((c) =>
 						c.id === commentId ? { ...c, reactions: toggleReactionIn(c.reactions, emoji, user) } : c
 					)
@@ -392,6 +385,14 @@
 			);
 		} catch {
 			failed();
+		}
+	}
+
+	async function downloadAttachment(a: { url: string; filename: string }) {
+		try {
+			await downloadUrl(a.url, a.filename);
+		} catch {
+			toast.error('ダウンロードできませんでした');
 		}
 	}
 
@@ -838,14 +839,15 @@
 				<ul>
 					{#each attachments as a (a.id)}
 						<li>
-							<a
-								href={a.url}
-								target={a.isImage ? '_blank' : undefined}
-								rel="noopener"
-								download={a.isImage ? undefined : a.filename}
-							>
-								{a.filename}
-							</a>
+							{#if a.isImage}
+								<!-- 新しいタブで開くと、直接開くのと同じく添付の表示画面が出る -->
+								<a href={a.url} target="_blank" rel="noopener">{a.filename}</a>
+							{:else}
+								<!-- `<a href download>` は使わない。リンクを押すのは直接開くのと同じ扱いで、静的な枠が保存されるおそれがある -->
+								<button type="button" class="link-btn" onclick={() => downloadAttachment(a)}>
+									{a.filename}
+								</button>
+							{/if}
 							<span class="text-xs text-muted-foreground">
 								{formatBytes(a.size)} · {a.uploaderName} · {formatDateTime(a.createdAt)}
 							</span>
@@ -1414,7 +1416,21 @@
 		gap: 4px 12px;
 		min-width: 0;
 	}
-	.attachments li a {
+	.attachments li a,
+	.attachments li .link-btn {
 		overflow-wrap: anywhere;
+	}
+	/* ダウンロードのボタン。リンクと同じ見た目にする */
+	.link-btn {
+		padding: 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		text-align: left;
+		color: inherit;
+		cursor: pointer;
+	}
+	.link-btn:hover {
+		text-decoration: underline;
 	}
 </style>

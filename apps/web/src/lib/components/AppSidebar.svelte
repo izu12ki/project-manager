@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import {
@@ -15,6 +16,9 @@
 	} from '@lucide/svelte';
 	import { ROLE_LABEL, colorFor } from '#lib/labels.ts';
 	import { getUnreadCount } from '#lib/notifications.remote.ts';
+	import { isUnreadStale } from '#lib/unread-refresh.ts';
+	import { logout } from '#lib/logout.ts';
+	import { toast } from '#lib/toast.svelte.ts';
 	import ProjectIcon from './ProjectIcon.svelte';
 	import TactLogo from './TactLogo.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
@@ -22,6 +26,7 @@
 	let {
 		user,
 		projects,
+		unread: initialUnread,
 		inert = false,
 		mobileOpen = false
 	}: {
@@ -34,9 +39,19 @@
 			color: string | null;
 			archived: boolean;
 		}[];
+		/** レイアウトの load が返した未読数。未ログインは null */
+		unread: { notifications: number; watching: number } | null;
 		inert?: boolean;
 		mobileOpen?: boolean;
 	} = $props();
+
+	async function signOut() {
+		try {
+			await logout();
+		} catch {
+			toast.error('ログアウトできませんでした');
+		}
+	}
 
 	let menuOpen = $state(false);
 	let footer = $state<HTMLElement>();
@@ -46,23 +61,45 @@
 	const isCurrent = (key: string) =>
 		path === `/projects/${key}` || path.startsWith(`/projects/${key}/`);
 
+	// 最初の画面の未読数はレイアウトのデータで届く（+layout.server.ts）ので、query に set して取りにいかない。
+	// kit の query は、set 済みなら読んでも取りにいかない。ただし最初の tick までに set しないと取りにいくので、
+	// コンポーネントの初期化中に同期で行う
 	const unread = getUnreadCount();
-	// 遷移ごとに取り直す。表示している間に定期的には取り直さない（開いたままのタブが、Workers の無料プランの
-	// 1 日のリクエスト数と D1 の読み取りを使い続けないように）。
-	// 最初の表示（type 'enter'）では取り直さない。件数はサーバーでの描画でページに入っている（+layout.server.ts）。
+	const first = untrack(() => initialUnread);
+	if (first) unread.set(first);
+	// レイアウトの load が動き直して件数が変わったときも反映する
+	$effect.pre(() => {
+		const next = initialUnread;
+		if (next) untrack(() => unread.set(next));
+	});
+	// 新しい件数が入った時刻（set・取り直し・コマンドの結果・IssueView の set のどれでも。query の値が変わった時点）。
+	// 取り直しは 1 分に 1 回までにする（UNREAD_REFRESH_INTERVAL_MS）。件数が届いた時点から数えるので、
+	// 届いたばかりの件数を移動のたびに取り直さない
+	let lastAt = Date.now();
+	$effect(() => {
+		void unread.current;
+		lastAt = Date.now();
+	});
+	// 遷移では、前に件数が入ってから 1 分たっていれば取り直す。表示している間に定期的には取り直さない（開いたままの
+	// タブが、Workers の無料プランの 1 日のリクエスト数と D1 の読み取りを使い続けないように）。
+	// 1 分にしたのは、取り直しが移動ごとのリクエストの大きな割合を占めるため。他の人の操作で増えた分は最大 1 分遅れて見える。
+	// 最初の表示（type 'enter'）では取り直さない。件数は最初の画面のデータで届いている。
 	// 課題詳細へ移ったときは取り直さない。IssueView が、未読があれば既読コマンドで既読にした後の件数を、
 	// なければ詳細と一緒に届いた件数を入れる。
-	// 同時に取り直すと、既読にする前の件数が後から届いてバッジを上書きすることがある
+	// 同時に取り直すと、既読にする前の件数が後から届いてバッジを上書きすることがある。
+	// 取り直しの最中（応答が遅いとき）に移っても、もう 1 回は送らない（件数が届くまで lastAt は古いままなので、
+	// 見ないと移るたびに送り、1 分に 1 回までにならない）
 	afterNavigate(({ type, to }) => {
 		menuOpen = false;
 		if (type === 'enter') return;
 		if (to?.route.id === '/projects/[key]/issues/[number=int]') return;
-		void unread.refresh();
+		if (isUnreadStale(lastAt, Date.now()) && !unread.loading) void unread.refresh();
 	});
 	const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
-	const unreadCount = $derived(unread.current?.notifications ?? 0);
+	const counts = $derived(unread.current ?? initialUnread);
+	const unreadCount = $derived(counts?.notifications ?? 0);
 	const unreadLabel = $derived(countLabel(unreadCount));
-	const watchUnreadCount = $derived(unread.current?.watching ?? 0);
+	const watchUnreadCount = $derived(counts?.watching ?? 0);
 	const watchUnreadLabel = $derived(countLabel(watchUnreadCount));
 </script>
 
@@ -170,11 +207,9 @@
 				<a href="/account" class="item row">
 					<CircleUser size={16} class="muted-icon" />アカウント
 				</a>
-				<form method="POST" action="/logout" style="margin: 0">
-					<button type="submit" class="item row">
-						<LogOut size={16} class="muted-icon" />ログアウト
-					</button>
-				</form>
+				<button type="button" class="item row" onclick={signOut}>
+					<LogOut size={16} class="muted-icon" />ログアウト
+				</button>
 			</div>
 		{/if}
 		<button

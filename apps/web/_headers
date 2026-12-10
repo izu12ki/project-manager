@@ -1,0 +1,11 @@
+# Cloudflare の静的配信が付けるヘッダー。adapter-cloudflare がビルド時に出力（.svelte-kit/cloudflare/client/_headers）へ写し、
+# /_app/* と /_app/immutable/* のルールを後ろに足す。
+# - ルールはリクエストのパスで照合するので、画面を直接開いたときに返す枠（index.html）にもこのルールが付く。
+#   枠は SvelteKit がプリレンダーとして描くので、CSP は <meta> に入る。<meta> では frame-ancestors が効かないので、ここで付ける。
+#   no-store は、ログアウトの後に「戻る」で枠をキャッシュから出さず取り直させるため（取り直した枠のデータの読み込みが 401 になり、ログイン画面へ移る）
+# - /_app/immutable/*（ビルドした JS・CSS）は、adapter が足すルールが `! Cache-Control` でここの no-store を消し、長期キャッシュにする
+# - Worker が返す応答（画面のデータ・画面の関数・API・ファイル）には付かない。それらのヘッダーは hooks.server.ts が付ける
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-store

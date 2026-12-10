@@ -13,6 +13,7 @@ import { createReadBatcher } from '#lib/server/db/read-batch.ts';
 import '#lib/server/services/issue-detail.ts';
 import '#lib/server/services/issue-list.ts';
 import '#lib/server/services/notifications.ts';
+import { loginUrlFor } from '#lib/login-url.ts';
 import { readEnv } from '#lib/server/env.ts';
 import { publicErrorBody } from '#lib/server/errors.ts';
 import { createMailer } from '#lib/server/mailer/index.ts';
@@ -132,7 +133,7 @@ const app: Handle = async ({ event, resolve }) => {
 	const path = event.url.pathname;
 	if (!event.locals.user && !PUBLIC_PATHS.some((r) => r.test(path))) {
 		if (event.isDataRequest || event.isRemoteRequest) return signedOut(authHeaders);
-		redirect(303, `/login?redirectTo=${encodeURIComponent(path + event.url.search)}`);
+		redirect(303, loginUrlFor(event.url));
 	}
 	if (!isAllowedAuthRequest(event.request.method, path)) error(404, 'Not found');
 
@@ -143,7 +144,7 @@ const app: Handle = async ({ event, resolve }) => {
  * 開いたままの画面からの読み込み（画面のデータ・画面の関数）で、セッションが切れていた（別のタブでのログアウト・
  * 無効化・期限切れ）ときの応答。ログイン画面へは転送しない。ページ内の遷移でログイン画面に移ると、
  * ログイン中のサイドバーなどのデータが残り、画面の関数は転送を解釈せずに空の結果を返す。
- * 401 を返し、ブラウザでページごと読み込み直させる（+layout.svelte・hooks.client.ts）。
+ * 401 を返し、ブラウザでログイン画面へページごと移らせる（+layout.svelte・hooks.client.ts）。
  * error() で投げると SvelteKit は Cookie を付けないので、better-auth が出した Cookie を消すヘッダーを自分で付ける
  * （無効化された人の書き込みでは Cookie のキャッシュがまだ有効で、消さないと読み込み直してもログインしたままになる）
  */
@@ -153,7 +154,8 @@ function signedOut(authHeaders: Headers) {
 	return response;
 }
 
-// CSP（フレームへの埋め込みの禁止を含む）は vite.config.ts の csp で SvelteKit がページに付ける
+// CSP（フレームへの埋め込みの禁止を含む）は vite.config.ts の csp で SvelteKit が Worker の描く画面に付ける。
+// 画面を直接開いたときの静的な枠（Worker を通らない）のヘッダーは _headers で付ける
 const securityHeaders: Handle = async ({ event, resolve }) => {
 	const response = await resolve(event);
 	response.headers.set('x-content-type-options', 'nosniff');

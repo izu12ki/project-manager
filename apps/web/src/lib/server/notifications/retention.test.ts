@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { UUID } from 'uuidv7';
 import type { Actor } from '../authz';
@@ -7,7 +7,7 @@ import { issue, notification, userUnread } from '../db/schema';
 import { createIssue } from '../services/issues';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import { notify, notifyBulk, type NotifyInput } from '.';
-import { uuidv7Floor } from './retention';
+import { pruneBulkNotifications, pruneIssueNotifications, uuidv7Floor } from './retention';
 
 const DAY = 86_400_000;
 
@@ -145,5 +145,32 @@ describe('通知の保持期間', () => {
 		const old = await insertOld(31 * DAY);
 		await run([{ kind: 'assignees_added', assigneeIds: [] }]);
 		expect(await ids()).toEqual([old]);
+	});
+
+	describe('実行計画', () => {
+		const plan = async (item: unknown) => {
+			const { sql: text, params } = (
+				item as { toSQL(): { sql: string; params: unknown[] } }
+			).toSQL();
+			// 変数を値に置き換えて EXPLAIN にかける（`?` は比較の値の位置に現れる）
+			let i = 0;
+			const inlined = text.replace(/\?/g, () => {
+				const v = params[i++];
+				return typeof v === 'string' ? `'${v}'` : String(v);
+			});
+			const rows = await db.all<{ detail: string }>(sql.raw(`EXPLAIN QUERY PLAN ${inlined}`));
+			return rows.map((r) => r.detail);
+		};
+
+		it('課題ごとの通知の削除は主キーの索引を ID の範囲で引く', async () => {
+			const details = await plan(pruneIssueNotifications(db, 30));
+			expect(details.join('\n')).toContain('sqlite_autoindex_notification_1 (id<?)');
+		});
+
+		it('まとめ通知の削除は部分索引だけを読み、通知の全体は歩かない', async () => {
+			const details = await plan(pruneBulkNotifications(db, 30));
+			expect(details.join('\n')).toContain('notification_project_idx');
+			expect(details.some((d) => d.includes('SCAN notification'))).toBe(false);
+		});
 	});
 });

@@ -14,6 +14,8 @@ import { notification } from '../db/schema';
  *   大量に溜まっていても、1 回の書き込みで増える行は 5 行だけで、少しずつ減っていく。
  * - まとめ通知（project_id あり）は分ける。opId ありの ID は derivedId（SHA-256 由来）で時刻順ではなく、
  *   ID の範囲では引けないので、created_at と部分索引 notification_project_idx で引く。
+ *   order by は付けない（付けると SQLite が主キーの索引を全通知にわたって歩く。部分索引にはまとめ通知しか
+ *   入っていないので、order by がなければそれだけを読み、5 件見つかった時点で止まる）。
  *   課題ごとの通知の掃除は project_id が null の行だけを対象にし、まとめ通知を ID の大小で誤って消さない。
  */
 export const PRUNE_PER_WRITE = 5;
@@ -62,7 +64,6 @@ export function pruneBulkNotifications(
 				.select({ id: notification.id })
 				.from(notification)
 				.where(and(isNotNull(notification.projectId), lt(notification.createdAt, new Date(cutoff))))
-				.orderBy(asc(notification.id))
 				.limit(PRUNE_PER_WRITE)
 		)
 	);

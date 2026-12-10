@@ -76,6 +76,7 @@
 		getAttachments,
 		getChanges,
 		getComments,
+		getDescriptionDiff,
 		getIssueDetail,
 		getParentCandidates,
 		postComment,
@@ -937,6 +938,32 @@
 															{#await import('#lib/components/DescriptionDiff.svelte') then { default: DescriptionDiff }}
 																<DescriptionDiff {before} {after} />
 															{/await}
+														{/if}
+													</details>
+												{:else if ch.field === 'description' && h.hasDescriptionDiff}
+													<!-- 差分は圧縮して別の列にあり、開いたときに取り寄せる -->
+													<details
+														class="desc-diff"
+														ontoggle={(e) =>
+															e.currentTarget.open ? openDiffs.add(h.id) : openDiffs.delete(h.id)}
+													>
+														<summary>本文を変更しました（差分を表示）</summary>
+														{#if openDiffs.has(h.id)}
+															{@const diffQuery = getDescriptionDiff({
+																key: projectKey,
+																number,
+																changeId: h.id
+															})}
+															{#if diffQuery.current}
+																{@const { before, after } = diffQuery.current}
+																{#await import('#lib/components/DescriptionDiff.svelte') then { default: DescriptionDiff }}
+																	<DescriptionDiff {before} {after} />
+																{/await}
+															{:else}
+																<p class="activity-empty" role="status">
+																	{diffQuery.error ? '差分を読み込めませんでした' : '読み込み中…'}
+																</p>
+															{/if}
 														{/if}
 													</details>
 												{:else if ch.field === 'description'}

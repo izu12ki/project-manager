@@ -2218,3 +2218,38 @@ test('サイドバーの未読数は最初の画面のデータで届き、取�
 	expect(counts).toBe(1);
 	await context.close();
 });
+
+// 本文の変更履歴は差分を圧縮して別の列に持つ。履歴の行には本文を載せず、開いたときに取り寄せる。
+// main-flow が作った管理者と課題を使う。BLOB の書き込みと読み出しを実際の D1 で通す最初のテスト
+test('本文の変更履歴は開いたときに差分を取り寄せる', async ({ page }) => {
+	await login(page, 'admin@example.com');
+	await page.goto('/projects/ACME/issues/1');
+	await page.getByRole('button', { name: 'タイトル・本文を編集' }).click();
+	const box = page.getByRole('textbox', { name: '本文' });
+	await expect(box).toHaveAttribute('contenteditable', 'true');
+	await box.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type('差分の確認');
+	await page.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(page.getByText('保存しました')).toBeVisible();
+
+	// 履歴の行の中身は null で、差分は別の列に入る
+	const [row] = d1Local(
+		'select changes, description_diff is not null as has from issue_change order by created_at desc limit 1'
+	);
+	expect(String(row.changes)).toContain('"from":null');
+	expect(row.has).toBe(1);
+
+	// 開くまでは取りにいかず、開くと 1 回だけ取りにいって差分の追加の行が出る
+	let diffRequests = 0;
+	page.on('request', (r) => {
+		if (r.url().includes('/getDescriptionDiff')) diffRequests++;
+	});
+	await page.reload();
+	const details = page.locator('.desc-diff').first();
+	await expect(details.getByText('本文を変更しました（差分を表示）')).toBeVisible();
+	expect(diffRequests).toBe(0);
+	await details.locator('summary').click();
+	await expect(details.locator('.row.add', { hasText: '差分の確認' })).toBeVisible();
+	expect(diffRequests).toBe(1);
+});

@@ -2235,7 +2235,7 @@ test('本文の変更履歴は開いたときに差分を取り寄せる', async
 
 	// 履歴の行の中身は null で、差分は別の列に入る
 	const [row] = d1Local(
-		'select changes, description_diff is not null as has from issue_change order by created_at desc limit 1'
+		'select id, changes, description_diff is not null as has from issue_change order by created_at desc limit 1'
 	);
 	expect(String(row.changes)).toContain('"from":null');
 	expect(row.has).toBe(1);
@@ -2246,7 +2246,8 @@ test('本文の変更履歴は開いたときに差分を取り寄せる', async
 		if (r.url().includes('/getDescriptionDiff')) diffRequests++;
 	});
 	await page.reload();
-	const details = page.locator('.desc-diff').first();
+	// いま保存した変更の行の中で探す（ほかのテストが前に本文を変えていても、その差分を開かない）
+	const details = page.locator(`#change-${String(row.id)} .desc-diff`);
 	await expect(details.getByText('本文を変更しました（差分を表示）')).toBeVisible();
 	expect(diffRequests).toBe(0);
 	await details.locator('summary').click();

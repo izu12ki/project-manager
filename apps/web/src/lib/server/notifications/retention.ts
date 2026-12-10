@@ -1,4 +1,4 @@
-import { and, asc, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, asc, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
@@ -9,14 +9,16 @@ import { notification } from '../db/schema';
  * cron も D1 の往復も増やさない。
  *
  * - 課題ごとの通知の ID は uuidv7（時刻順）なので、`id < その時刻の最小の uuidv7` の範囲で主キーの索引を先頭から
- *   読む。消す行のほかは読まない（created_at で引くと、全行を読むか専用の索引が要る）。
- * - 1 回に消すのは 5 行まで。落ち着いた状態では、1 回の通知で作る行と同じくらいが古くなるので追いつく。
- *   大量に溜まっていても、1 回の書き込みで増える行は 5 行だけで、少しずつ減っていく。
- * - まとめ通知（project_id あり）は分ける。opId ありの ID は derivedId（SHA-256 由来）で時刻順ではなく、
- *   ID の範囲では引けないので、created_at と部分索引 notification_project_idx で引く。
+ *   読む。範囲の中は古い行だけなので、消す行のほかはほとんど読まない（created_at で引くと、全行を読むか専用の索引が要る）。
+ *   範囲の中にある古いまとめ通知（API の opId なしは uuidv7 の ID）も、通りがかりに消す。消さないと、古いまとめ通知が
+ *   範囲の先頭に残り、課題ごとの通知のたびに読まれ続ける。ID が小さいだけの新しいまとめ通知（derivedId は
+ *   SHA-256 由来で時刻順でない）は、created_at で残す。
+ * - 1 回に消す行数の上限は max(PRUNE_PER_WRITE, この batch で作る行数)。この書き込みで作るのと同じ数以上を消すので、
+ *   古い通知が溜まり続けない。すでに溜まっている分は、1 回の書き込みで 5 行ずつ減らす。
+ * - まとめ通知（project_id あり）は ID の範囲では引けないので、created_at と部分索引 notification_project_idx で引く。
  *   order by は付けない（付けると SQLite が主キーの索引を全通知にわたって歩く。部分索引にはまとめ通知しか
- *   入っていないので、order by がなければそれだけを読み、5 件見つかった時点で止まる）。
- *   課題ごとの通知の掃除は project_id が null の行だけを対象にし、まとめ通知を ID の大小で誤って消さない。
+ *   入っていないので、order by がなければそれだけを読み、上限の件数が見つかった時点で止まる）。
+ *   費用: 古い行が上限より少ないときは、保持期間のあいだ残るまとめ通知をすべて読む（まとめ通知は少ない）。
  */
 export const PRUNE_PER_WRITE = 5;
 
@@ -28,31 +30,41 @@ export function uuidv7Floor(ms: number): string {
 	return `${h.slice(0, 8)}-${h.slice(8, 12)}-7000-8000-000000000000`;
 }
 
-/** 課題ごとの通知のうち、days 日より前のものを最大 PRUNE_PER_WRITE 件消す。days が 0 なら消さない（null） */
+/** days 日より前の通知（課題ごと・まとめ）を、ID の順に最大 max(PRUNE_PER_WRITE, written) 件消す。days が 0 なら消さない（null） */
 export function pruneIssueNotifications(
 	db: DB,
 	days: number,
+	/** この batch で作る通知の行数 */
+	written: number,
 	now = Date.now()
 ): BatchItem<'sqlite'> | null {
 	if (days === 0) return null;
-	const floor = uuidv7Floor(now - days * DAY_MS);
+	const cutoff = now - days * DAY_MS;
+	const floor = uuidv7Floor(cutoff);
 	return db.delete(notification).where(
 		inList(
 			notification.id,
 			db
 				.select({ id: notification.id })
 				.from(notification)
-				.where(and(lt(notification.id, floor), isNull(notification.projectId)))
+				.where(
+					and(
+						lt(notification.id, floor),
+						or(isNull(notification.projectId), lt(notification.createdAt, new Date(cutoff)))
+					)
+				)
 				.orderBy(asc(notification.id))
-				.limit(PRUNE_PER_WRITE)
+				.limit(Math.max(PRUNE_PER_WRITE, written))
 		)
 	);
 }
 
-/** まとめ通知のうち、days 日より前のものを最大 PRUNE_PER_WRITE 件消す。days が 0 なら消さない（null） */
+/** まとめ通知のうち、days 日より前のものを最大 max(PRUNE_PER_WRITE, written) 件消す。days が 0 なら消さない（null） */
 export function pruneBulkNotifications(
 	db: DB,
 	days: number,
+	/** この batch で作る通知の行数 */
+	written: number,
 	now = Date.now()
 ): BatchItem<'sqlite'> | null {
 	if (days === 0) return null;
@@ -64,7 +76,7 @@ export function pruneBulkNotifications(
 				.select({ id: notification.id })
 				.from(notification)
 				.where(and(isNotNull(notification.projectId), lt(notification.createdAt, new Date(cutoff))))
-				.limit(PRUNE_PER_WRITE)
+				.limit(Math.max(PRUNE_PER_WRITE, written))
 		)
 	);
 }

@@ -4,7 +4,6 @@ import { uuidv7 } from 'uuidv7';
 import { extractMentionIds } from '#lib/mentions.ts';
 import type { Priority, StatusDef } from '#lib/labels.ts';
 import type { AppContext } from '../context';
-import type { BatchItem } from 'drizzle-orm/batch';
 import type { DB } from '../db';
 import { derivedId } from '../derived-id';
 import { comment, issue, notification, user, userIntegration } from '../db/schema';
@@ -278,7 +277,7 @@ export async function notify(
 					...n
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			const prune = pruneIssueNotifications(ctx.db, ctx.notificationRetentionDays);
+			const prune = pruneIssueNotifications(ctx.db, ctx.notificationRetentionDays, planned.length);
 			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 		}
 		await sendExternal(ctx, input, facts, planned);
@@ -355,7 +354,7 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 					...r
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays);
+			const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays, rows.length);
 			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 			await sendBulkExternal(ctx, input.project, rows);
 			return;
@@ -438,21 +437,14 @@ async function upsertOperationRows(
 			})
 			.returning({ id: notification.id, type: notification.type, count: notification.count })
 	);
-	const upserts = [first, ...rest];
-	const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays);
-	// 結果の先頭 upserts.length 個が upsert（returning あり）。最後の DELETE の結果は使わない
-	const results = await ctx.db.batch([...upserts, ...(prune ? [prune] : [])] as [
-		(typeof upserts)[number],
-		...BatchItem<'sqlite'>[]
-	]);
+	const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays, rows.length);
+	const results = await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
+	// 結果の先頭 rest.length + 1 個が upsert（returning あり）。最後の DELETE の結果は使わない
 	const written = new Map(
 		results
-			.slice(0, upserts.length)
+			.slice(0, rest.length + 1)
 			.flat()
-			.map((r) => [
-				(r as { id: string }).id,
-				r as { id: string; type: BulkType; count: number | null }
-			])
+			.map((r) => [r.id, r])
 	);
 	const fresh = withIds.filter((r) => {
 		const after = written.get(r.id);

@@ -134,6 +134,64 @@ describe('通知の保持期間', () => {
 		expect(base.sent.filter((m) => m.to === member.email)).toHaveLength(1);
 	});
 
+	it('受け取る人が 5 人より多いと、その数まで古い通知を消す', async () => {
+		const users: Actor[] = [];
+		for (let i = 0; i < 7; i++) users.push(await seedUser(db, 'member', `u${i}`));
+		const old: string[] = [];
+		for (let i = 0; i < 9; i++) old.push(await insertOld(31 * DAY + i * 1000));
+		await notify(
+			as(admin),
+			{
+				project,
+				issue: target,
+				events: [{ kind: 'assignees_added', assigneeIds: users.map((u) => u.id) }]
+			},
+			{
+				participants: { reporterId: guest.id, assigneeIds: [], commenterIds: [] },
+				names: new Map(users.map((u) => [u.id, u.name])),
+				priority: 'medium'
+			}
+		);
+		const left = await ids();
+		// 新しい 7 件を作り、古い 9 件のうち 7 件（作った数）を消す
+		expect(left.filter((id) => old.includes(id))).toHaveLength(2);
+		expect(left).toHaveLength(9);
+	});
+
+	it('課題ごとの通知を作ると、古いまとめ通知（uuidv7 の ID）も消す', async () => {
+		const ms = Date.now() - 31 * DAY;
+		const id = UUID.fromFieldsV7(ms, 0, 0, 0).toString();
+		await db.insert(notification).values({
+			id,
+			userId: member.id,
+			actorId: admin.id,
+			projectId: project.id,
+			type: 'bulk_assigned',
+			count: 1,
+			createdAt: new Date(ms)
+		});
+		await run();
+		expect(await ids()).not.toContain(id);
+	});
+
+	it('29 日前のまとめ通知は、まとめ通知を作っても消さない', async () => {
+		await insertOldBulk('bulk-young', 29 * DAY);
+		await notifyBulk(as(admin), { project, items: [{ issue: target, events: assign() }] });
+		expect(await ids()).toContain('bulk-young');
+	});
+
+	it('NOTIFICATION_RETENTION_DAYS が 0 なら、まとめ通知（opId なし・あり）でも消さない', async () => {
+		base = createTestBase(db, { notificationRetentionDays: 0 });
+		await insertOldBulk('bulk-old', 31 * DAY);
+		await notifyBulk(as(admin), { project, items: [{ issue: target, events: assign() }] });
+		await notifyBulk(as(admin), {
+			project,
+			opId: '0193f1c2-0000-4000-8000-000000000002',
+			items: [{ issue: target, events: assign() }]
+		});
+		expect(await ids()).toContain('bulk-old');
+	});
+
 	it('NOTIFICATION_RETENTION_DAYS が 0 なら消さない', async () => {
 		base = createTestBase(db, { notificationRetentionDays: 0 });
 		const old = await insertOld(31 * DAY);
@@ -163,12 +221,12 @@ describe('通知の保持期間', () => {
 		};
 
 		it('課題ごとの通知の削除は主キーの索引を ID の範囲で引く', async () => {
-			const details = await plan(pruneIssueNotifications(db, 30));
+			const details = await plan(pruneIssueNotifications(db, 30, 1));
 			expect(details.join('\n')).toContain('sqlite_autoindex_notification_1 (id<?)');
 		});
 
 		it('まとめ通知の削除は部分索引だけを読み、通知の全体は歩かない', async () => {
-			const details = await plan(pruneBulkNotifications(db, 30));
+			const details = await plan(pruneBulkNotifications(db, 30, 1));
 			expect(details.join('\n')).toContain('notification_project_idx');
 			expect(details.some((d) => d.includes('SCAN notification'))).toBe(false);
 		});

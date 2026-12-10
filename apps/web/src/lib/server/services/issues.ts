@@ -15,11 +15,12 @@ import {
 	type SQLWrapper
 } from 'drizzle-orm';
 import { inList } from '../db/limits';
-import { alias, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { alias, unionAll, type SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
 import {
+	DEFAULT_STATUSES,
 	DONE_STATUS,
 	type ColorName,
 	type IssueChangeItem,
@@ -549,8 +550,10 @@ export { BOARD_COLUMN_MAX, BOARD_PAGE_SIZE, type BoardLimits };
  * カンバン（remote query の getBoard）に要るもの。1 回の batch（D1 への 1 往復）で引く。
  * 列はプロジェクトのステータス順。完了の列は position の大きい順（最近完了にしたものが上）、それ以外は小さい順。
  * 各列は limits の数まで（既定は BOARD_PAGE_SIZE）を読み、totals に列ごとの課題の数（絞り込んだ後、上限で切る前）を返す。
- * カードは (project_id, status, position) のインデックスで列ごとに読んで上限で止める。数は課題を数えずに引く（boardCountsQuery）。
- * D1 が読む行は出すカードの数に比例する（課題の数には比例しない）
+ * カードは列ごとに issue_board_idx の順に読んで上限で止める（boardCardsQuery）。数は課題を数えずに引く（boardCountsQuery）。
+ * D1 が読む行は出すカードの数に比例する（課題の数には比例しない）。
+ * カードの名前（種別・カテゴリー・マイルストーン・担当者）はカードごとに引かず、同じ batch で読むプロジェクトの一覧から引く
+ * （カードごとに引くと、1 枚あたり十数行を読む）
  */
 export async function listBoard(
 	ctx: AppContext,
@@ -567,37 +570,132 @@ export async function listBoard(
 	const filtered = Object.values(filters).some((v) => v !== undefined);
 	const custom = customLimits(limits);
 	const of = ofProject(db, key);
-	const where = filtered
-		? filterConds(key, of, { ...filters, status: undefined })
-		: filterConds('', of, {});
-	const [access, statuses, rows, counts, milestones] = await ctx.readBatch([
-		// アクセスとステータスはレイアウトも引く（同じ文は 1 回だけ送る。db/read-batch.ts）
-		projectAccessRead(ctx, key),
-		cachedByKey(statusesQuery)(db, key),
-		filtered || custom.length > 0
-			? boardCardsQuery(db, of, where, custom)
-			: unfilteredBoardCards(db, key),
-		filtered ? boardCountsQuery(db, of, filters, where) : unfilteredBoardCounts(db, key),
-		cachedByKey(milestonesQuery)(db, key)
-	]);
+	const where = filtered ? boardFilterConds(key, of, filters) : filterConds('', of, {});
+	const [access, statuses, rows, counts, milestones, types, categories, assignable] =
+		await ctx.readBatch([
+			// アクセスとステータスはレイアウトも引く（同じ文は 1 回だけ送る。db/read-batch.ts）
+			projectAccessRead(ctx, key),
+			cachedByKey(statusesQuery)(db, key),
+			filtered || custom.length > 0
+				? boardCardsQuery(db, of, where, custom)
+				: unfilteredBoardCards(db, key),
+			filtered ? boardCountsQuery(db, of, filters, where) : unfilteredBoardCounts(db, key),
+			cachedByKey(milestonesQuery)(db, key),
+			boardTypesRead(db, key),
+			boardCategoriesRead(db, key),
+			assignableUsersRead(db, key)
+		]);
 	checkProjectAccess(ctx, access);
+	const toCard = await boardCardNamer(db, rows, {
+		types,
+		categories,
+		milestones,
+		users: toAssignable(assignable)
+	});
 	const columns: Record<Status, BoardCard[]> = Object.fromEntries(
 		statuses.map((s) => [s.key, [] as BoardCard[]])
 	);
 	const totals: Record<Status, number> = Object.fromEntries(statuses.map((s) => [s.key, 0]));
-	// 行は position の小さい順。完了の列だけ逆にする
-	for (const { status, assigneesJson, categoriesJson, ...card } of rows) {
-		columns[status]?.push({
-			...card,
-			assigneeNames: JSON.parse(assigneesJson) as string[],
-			categoryNames: JSON.parse(categoriesJson) as string[]
-		});
-	}
+	// 文は並べ替えないので、position の小さい順（同じなら番号の小さい順）に並べてから列に分ける。完了の列だけ逆にする。
+	// 読み取りの結果は共有なので、写しを並べ替える（db/read-batch.ts）
+	const sorted = rows.toSorted((a, b) =>
+		a.position < b.position ? -1 : a.position > b.position ? 1 : a.number - b.number
+	);
+	for (const row of sorted) columns[row.status]?.push(toCard(row));
 	columns[DONE_STATUS]?.reverse();
 	// 数はステータスの定義ごとに数える。ステータスを削除するとその課題は初期ステータスに移るので（deleteStatus）、
 	// 定義のないステータスの課題は無い
 	for (const { status, n } of counts) if (status in totals) totals[status] = n;
 	return { statuses, columns, totals, milestones };
+}
+
+/**
+ * 絞り込んだカンバンのカード・数の条件。マイルストーンを 1 つ選んだときは、プロジェクトの条件を +project_id にして、
+ * SQLite に issue_board_idx ではなく issue_milestone_idx を選ばせる。issue_board_idx は並び順まで索引にあるので、
+ * 統計のない SQLite はそちらを選び、列の課題をすべて読んでマイルストーンを確かめてしまう（D1 の読み取りが列の課題の数になる）。
+ * 未設定（'none'）は issue_milestone_idx（部分索引）では読めないので、そのまま
+ */
+export function boardFilterConds(
+	key: string,
+	of: ProjectCond,
+	filters: Omit<IssueFilters, 'status'>
+): SQL | undefined {
+	const byMilestone = filters.milestoneId !== undefined && filters.milestoneId !== 'none';
+	const cardOf: ProjectCond = byMilestone ? (column) => of(sql`+${column}`) : of;
+	return filterConds(key, cardOf, { ...filters, status: undefined });
+}
+
+/**
+ * カードの名前に使う、プロジェクトの種別（テンプレートは読まない）とカテゴリー。カテゴリーは categoriesQuery と同じ並び
+ * （作成日時・ID）にするが、文では並べ替えない（並べ替えた行も D1 の読み取りに数えられる）。並べ替えは boardCardNamer で行う
+ */
+const boardTypesRead = cachedByKey((db, of) =>
+	db
+		.select({ id: issueType.id, name: issueType.name, color: issueType.color })
+		.from(issueType)
+		.where(of(issueType.projectId))
+);
+const boardCategoriesRead = cachedByKey((db, of) =>
+	db
+		.select({ id: category.id, name: category.name, createdAt: category.createdAt })
+		.from(category)
+		.where(of(category.projectId))
+);
+
+/**
+ * カードの行に名前を付ける関数を返す。担当者は assigneeIds の順、カテゴリーはプロジェクトの並び。
+ * 一覧にない ID（削除したカテゴリー・種別・マイルストーン、存在しないユーザー）は除く（null にする）。
+ * 担当者候補（無効化されていない参加者と管理者）にいない担当者（無効化した人・参加していない元管理者）だけ、
+ * ユーザーの表から読む。そういうカードを出すときだけ D1 への往復が 1 回増える
+ */
+async function boardCardNamer(
+	db: DB,
+	rows: BoardCardRow[],
+	known: {
+		types: { id: string; name: string; color: ColorName }[];
+		categories: { id: string; name: string; createdAt: Date }[];
+		milestones: MilestoneRow[];
+		users: AssignableUser[];
+	}
+): Promise<(row: BoardCardRow) => BoardCard> {
+	const typeOf = new Map(known.types.map((t) => [t.id, t]));
+	const milestoneName = new Map(known.milestones.map((m) => [m.id, m.name]));
+	const userName = new Map(known.users.map((u) => [u.id, u.name]));
+	const categories = known.categories.toSorted(
+		(a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1)
+	);
+	// カテゴリーの並びの順位。カードごとにカテゴリーの一覧を見ると、カテゴリー数 × カード数の CPU 時間がかかる
+	// （カテゴリーの数に上限はない）。カードの持つ ID だけを順位で並べる
+	const categoryRank = new Map(categories.map((c, i) => [c.id, i]));
+	const unknown = [...new Set(rows.flatMap((r) => r.assigneeIds))].filter(
+		(id) => !userName.has(id)
+	);
+	if (unknown.length > 0) {
+		const found = await db
+			.select({ id: user.id, name: user.name })
+			.from(user)
+			.where(inList(user.id, unknown));
+		for (const u of found) userName.set(u.id, u.name);
+	}
+	return (row) => {
+		const type = row.typeId ? typeOf.get(row.typeId) : undefined;
+		return {
+			id: row.id,
+			number: row.number,
+			title: row.title,
+			typeName: type?.name ?? null,
+			typeColor: type?.color ?? null,
+			priority: row.priority,
+			dueDate: row.dueDate,
+			parentNumber: row.parentNumber,
+			milestoneName: (row.milestoneId ? milestoneName.get(row.milestoneId) : undefined) ?? null,
+			assigneeNames: row.assigneeIds.flatMap((id) => userName.get(id) ?? []),
+			categoryNames: [...new Set(row.categoryIds)]
+				.flatMap((id) => categoryRank.get(id) ?? [])
+				.sort((a, b) => a - b)
+				.map((i) => categories[i].name)
+		};
+	};
 }
 
 /** 既定（BOARD_PAGE_SIZE）と違う列の上限を、ステータスの順に並べる（文の形を決めるので順を固定する） */
@@ -608,59 +706,69 @@ function customLimits(limits: BoardLimits): [Status, number][] {
 		.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 }
 
+/** カードの行。名前は ID のまま（listBoard が付ける）。status は列に分けるため、position は並べ替えのため */
+const boardCardColumns = {
+	id: issue.id,
+	number: issue.number,
+	title: issue.title,
+	status: issue.status,
+	priority: issue.priority,
+	dueDate: issue.dueDate,
+	position: issue.position,
+	typeId: issue.typeId,
+	milestoneId: issue.milestoneId,
+	assigneeIds: issue.assigneeIds,
+	categoryIds: issue.categoryIds,
+	parentNumber: sql<number | null>`${parent.number}`.as('parent_number')
+};
+
 /**
- * カンバンのカード（列ごとに上限まで）。カードに出すものと、列に分けるステータス・移動に使う ID だけを読む。
- * カードの数（数百）だけ、D1 の結果の解釈・画面へ渡すデータの書き出しが増えるため（担当者・カテゴリーも名前だけ）。
+ * カンバンのカード（列ごとに上限まで）。カードに出すものと、列に分けるステータス・移動に使う ID・並べ替えに使う position だけを読む
+ * （カードの数（数百）だけ、D1 の結果の解釈・画面へ渡すデータの書き出しが増えるため）。名前は ID のまま返す。
  *
- * 出すカードの ID は列ごとの副問い合わせで選ぶ。各列は status で絞って position の順に上限まで読むので、
- * (project_id, status, position) のインデックスの順に読み、上限に達したら止まる（列の全課題は読まない）。
- * - 既定の上限の列: ステータスの定義ごとに相関副問い合わせで選ぶ（ステータスを先に引かずに 1 文で済む）
- * - 上限を変えた列（custom）と完了の列: 1 列ずつの副問い合わせ（SQLite の LIMIT は外側の値を参照できない）
+ * 各列は status で絞り、issue_board_idx（project_id, status, position, number, deleted_at）の順に読んで、上限に達したら止まる
+ * （列の全課題は読まない）。列ごとの文を union all でつなぐ（SQLite は union の各項に order by・limit を書けないので、副問い合わせで包む）。
+ * - 既定のステータス・上限を変えた列: 1 列ずつの文。D1 が読むのはカード 1 枚におよそ 1 行（親課題のあるカードは +1）。
+ *   そのプロジェクトで削除した既定のステータスは、空の列になるだけ
+ * - プロジェクトで足したステータス（キーが UUID で文に書けない）: ステータスの定義ごとに、相関副問い合わせで課題の rowid を選ぶ
+ *   （SQLite の LIMIT は外側の値を参照できない）。rowid の一時表の分も数えられ、1 枚に 3 行ほど
+ * 外側では並べ替えない（並べ替えた行も D1 の読み取りに数えられる）。並べ替えは listBoard で行う。
  * 副問い合わせの "issue" は内側の from を指す（where は "issue" の列で書いてある）
  */
-function boardCardsQuery(
+export function boardCardsQuery(
 	db: DB,
 	of: ProjectCond,
 	where: SQL | undefined,
 	custom: [Status, number][]
 ) {
 	const limitOf = new Map(custom);
-	const column = (status: Status, limit: number) => {
-		const dir = status === DONE_STATUS ? sql`desc` : sql`asc`;
-		return sql`select * from (select ${issue.id} from ${issue} where ${and(where, eq(issue.status, status))}
-			order by ${issue.position} ${dir}, ${issue.number} ${dir} limit ${limit})`;
+	const separate = [...new Set<Status>([...DEFAULT_STATUSES, ...limitOf.keys()])];
+	const column = (status: Status, i: number) => {
+		const dir = status === DONE_STATUS ? desc : asc;
+		const cards = db
+			.select(boardCardColumns)
+			.from(issue)
+			.leftJoin(parent, eq(issue.parentId, parent.id))
+			.where(and(where, eq(issue.status, status)))
+			.orderBy(dir(issue.position), dir(issue.number))
+			.limit(limitOf.get(status) ?? BOARD_PAGE_SIZE)
+			.as(`board_${i}`);
+		return db.select().from(cards);
 	};
-	const separate = [...new Set<Status>([...limitOf.keys(), DONE_STATUS])];
-	const byDefinition = sql`select "x"."id" from ${issueStatus}
-		join ${issue} as "x" on "x"."id" in (
-			select ${issue.id} from ${issue} where ${and(where, sql`${issue.status} = ${issueStatus.key}`)}
-			order by ${issue.position}, ${issue.number} limit ${BOARD_PAGE_SIZE}
+	const added = db
+		.select(boardCardColumns)
+		.from(issueStatus)
+		.innerJoin(
+			issue,
+			sql`${issue}."rowid" in (select "rowid" from ${issue}
+				where ${and(where, sql`${issue.status} = ${issueStatus.key}`)}
+				order by ${issue.position}, ${issue.number} limit ${BOARD_PAGE_SIZE})`
 		)
-		where ${and(of(issueStatus.projectId), sql`not ${inList(issueStatus.key, separate)}`)}`;
-	const ids = [byDefinition, ...separate.map((s) => column(s, limitOf.get(s) ?? BOARD_PAGE_SIZE))];
-	// 外側は ID だけで絞る（where も重ねると、SQLite がプロジェクトの全課題を読んで ID を照らす形を選ぶ）
-	const shown = sql`${issue.id} in (${sql.join(ids, sql` union all `)})`;
-	return db
-		.select({
-			id: issue.id,
-			number: issue.number,
-			title: issue.title,
-			typeName: shownColumns.typeName,
-			typeColor: shownColumns.typeColor,
-			status: issue.status,
-			priority: issue.priority,
-			dueDate: issue.dueDate,
-			parentNumber: shownColumns.parentNumber,
-			milestoneName: shownColumns.milestoneName,
-			assigneesJson: assigneeNamesJson.as('assignees_json'),
-			categoriesJson: categoryNamesJson.as('categories_json')
-		})
-		.from(issue)
 		.leftJoin(parent, eq(issue.parentId, parent.id))
-		.leftJoin(issueType, eq(issue.typeId, issueType.id))
-		.leftJoin(milestone, eq(issue.milestoneId, milestone.id))
-		.where(shown)
-		.orderBy(asc(issue.position), asc(issue.number));
+		.where(and(of(issueStatus.projectId), sql`not ${inList(issueStatus.key, separate)}`));
+	// 並べ替えは listBoard で行うので、項の順は問わない
+	const [first, ...rest] = separate.map(column);
+	return unionAll(first, added, ...rest);
 }
 
 /**
@@ -723,7 +831,13 @@ const unfilteredBoardCounts = cachedByKey((db, of) =>
 
 type BoardCardRow = Awaited<ReturnType<typeof boardCardsQuery>>[number];
 /** カンバンのカード 1 枚 */
-export type BoardCard = Omit<BoardCardRow, 'status' | 'assigneesJson' | 'categoriesJson'> & {
+export type BoardCard = Pick<
+	BoardCardRow,
+	'id' | 'number' | 'title' | 'priority' | 'dueDate' | 'parentNumber'
+> & {
+	typeName: string | null;
+	typeColor: ColorName | null;
+	milestoneName: string | null;
 	assigneeNames: string[];
 	categoryNames: string[];
 };

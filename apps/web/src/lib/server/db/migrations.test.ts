@@ -111,4 +111,19 @@ describe('migrations', () => {
 			{ project_id: 'p2', users: [user('admin'), user('both')] }
 		]);
 	});
+
+	it('board_idx: issue_board_idx を (project_id, status, position, number, deleted_at) にする', async () => {
+		const client = createClient({ url: ':memory:' });
+		await client.executeMultiple(await applyBefore(client, '_board_idx'));
+		const { rows } = await client.execute(
+			`SELECT name FROM pragma_index_info('issue_board_idx') ORDER BY seqno`
+		);
+		expect(rows.map((r) => r.name)).toEqual([
+			'project_id',
+			'status',
+			'position',
+			'number',
+			'deleted_at'
+		]);
+	});
 });

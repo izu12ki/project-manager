@@ -277,8 +277,8 @@ describe('レイアウトの後の remote query', () => {
 	it('カンバンは、アクセスとステータスを送らない', async () => {
 		const { ctx, sent } = await setup();
 		const { columns } = await listBoard(ctx, 'ACME');
-		// 課題・列ごとの数・マイルストーン
-		expect(sent).toEqual([3]);
+		// 課題・列ごとの数・マイルストーン・カードの名前に使う種別・カテゴリー・担当者の候補
+		expect(sent).toEqual([6]);
 		expect(
 			Object.values(columns)
 				.flat()

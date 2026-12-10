@@ -1546,6 +1546,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByLabel('重要度').selectOption({ label: '高' });
 	await page.getByRole('button', { name: '起票する' }).first().click();
 	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/\d+$/);
+	// URL は課題の画面が出る前に変わる。起票画面に残った欄を操作しないよう、課題の見出しを待つ
+	await expect(page.getByRole('heading', { name: 'カスタム属性の確認' })).toBeVisible();
 	const customIssueUrl = page.url();
 	await expect(page.getByLabel('重要度').locator('option:checked')).toHaveText('高');
 

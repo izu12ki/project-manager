@@ -126,6 +126,7 @@ export function createTestBase(
 		},
 		slackBotToken: null,
 		baseUrl: 'http://localhost:5173',
+		notificationRetentionDays: 30,
 		hashPassword: async (pw) => `test-hash:${pw}`,
 		sent,
 		fetched,

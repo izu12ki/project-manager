@@ -94,6 +94,7 @@ const app: Handle = async ({ event, resolve }) => {
 		fetch: (input, init) => fetch(input, init),
 		slackBotToken: appEnv.SLACK_BOT_TOKEN || null,
 		baseUrl: appEnv.BETTER_AUTH_URL,
+		notificationRetentionDays: appEnv.NOTIFICATION_RETENTION_DAYS,
 		hashPassword: (pw) => authCtx.password.hash(pw),
 		memo: new Map()
 	};

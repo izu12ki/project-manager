@@ -1,0 +1,149 @@
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { UUID } from 'uuidv7';
+import type { Actor } from '../authz';
+import type { DB } from '../db';
+import { issue, notification, userUnread } from '../db/schema';
+import { createIssue } from '../services/issues';
+import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
+import { notify, notifyBulk, type NotifyInput } from '.';
+import { uuidv7Floor } from './retention';
+
+const DAY = 86_400_000;
+
+describe('通知の保持期間', () => {
+	let db: DB;
+	let base: ReturnType<typeof createTestBase>;
+	let admin: Actor, member: Actor, guest: Actor;
+	let project: NotifyInput['project'];
+	let target: NotifyInput['issue'];
+	const as = (a: Actor) => ctxOf(base, a);
+	const assign = (): NotifyInput['events'] => [
+		{ kind: 'assignees_added', assigneeIds: [member.id] }
+	];
+	const ids = async () =>
+		(await db.select({ id: notification.id }).from(notification)).map((r) => r.id);
+	/** いまから ago ミリ秒前に作られた課題ごとの通知を直接入れ、その ID を返す */
+	const insertOld = async (ago: number, extra: Partial<typeof notification.$inferInsert> = {}) => {
+		const ms = Date.now() - ago;
+		const id = UUID.fromFieldsV7(ms, 0, 0, 0).toString();
+		await db.insert(notification).values({
+			id,
+			userId: member.id,
+			actorId: admin.id,
+			issueId: target.id,
+			type: 'assigned',
+			createdAt: new Date(ms),
+			...extra
+		});
+		return id;
+	};
+	const insertOldBulk = (id: string, ago: number) =>
+		db.insert(notification).values({
+			id,
+			userId: member.id,
+			actorId: admin.id,
+			projectId: project.id,
+			type: 'bulk_assigned',
+			count: 1,
+			createdAt: new Date(Date.now() - ago)
+		});
+	const run = (events = assign()) => notify(as(admin), { project, issue: target, events });
+
+	beforeEach(async () => {
+		db = await createTestDb();
+		base = createTestBase(db);
+		admin = await seedUser(db, 'admin', '管理');
+		member = await seedUser(db, 'member', '花子');
+		guest = await seedUser(db, 'guest', '太郎');
+		const p = await seedProject(db, { key: 'ACME', members: [member, guest] });
+		project = { id: p.id, key: 'ACME', name: 'Acme' };
+		await createIssue(as(guest), 'ACME', { title: 'A' });
+		await Promise.all(base.pending);
+		const [i] = await db.select().from(issue);
+		target = { id: i.id, number: i.number, title: i.title };
+		await db.delete(notification);
+	});
+
+	it('uuidv7Floor はその時刻の uuidv7 より小さくなく、1ms 前の uuidv7 より大きい', () => {
+		const t = Date.now();
+		const prev = UUID.fromFieldsV7(t - 1, 4095, 0x3fffffff, 0xffffffff).toString();
+		const same = UUID.fromFieldsV7(t, 0, 0, 0).toString();
+		expect(prev < uuidv7Floor(t)).toBe(true);
+		expect(uuidv7Floor(t) <= same).toBe(true);
+	});
+
+	it('通知を作ると、30 日より前の通知（既読・未読）を消し、それより新しい通知は残す', async () => {
+		const readOld = await insertOld(31 * DAY, { readAt: new Date() });
+		const unreadOld = await insertOld(31 * DAY + 1000);
+		const recent = await insertOld(29 * DAY);
+		await run();
+		const left = await ids();
+		expect(left).not.toContain(readOld);
+		expect(left).not.toContain(unreadOld);
+		expect(left).toContain(recent);
+		expect(left).toHaveLength(2);
+	});
+
+	it('未読の通知を消すと未読数が減る', async () => {
+		await insertOld(31 * DAY);
+		await insertOld(31 * DAY + 1000);
+		await insertOld(31 * DAY + 2000, { readAt: new Date() });
+		const unread = async () =>
+			(await db.select().from(userUnread).where(eq(userUnread.userId, member.id)))[0]
+				?.notifications ?? 0;
+		expect(await unread()).toBe(2);
+		await run();
+		// 古い未読 2 件が消え、新しい未読 1 件が増える
+		expect(await unread()).toBe(1);
+	});
+
+	it('古い通知が 5 件より多くても、1 回に消すのは 5 件', async () => {
+		for (let i = 0; i < 7; i++) await insertOld(31 * DAY + i * 1000);
+		await run();
+		// 古い 2 件 + 新しい 1 件
+		expect(await ids()).toHaveLength(3);
+	});
+
+	it('まとめ通知は ID が小さくても課題ごとの通知では消さない', async () => {
+		const id = '00000000-0000-8000-8000-000000000000';
+		await insertOldBulk(id, DAY);
+		await run();
+		expect(await ids()).toContain(id);
+	});
+
+	it('まとめ通知を作ると、30 日より前のまとめ通知を消す', async () => {
+		await insertOldBulk('bulk-old', 31 * DAY);
+		await notifyBulk(as(admin), { project, items: [{ issue: target, events: assign() }] });
+		const left = await ids();
+		expect(left).not.toContain('bulk-old');
+		expect(left).toHaveLength(1);
+	});
+
+	it('opId のまとめ通知で古いまとめ通知を消しても、初回の外部通知は送る', async () => {
+		await insertOldBulk('bulk-old', 31 * DAY);
+		await notifyBulk(as(admin), {
+			project,
+			opId: '0193f1c2-0000-4000-8000-000000000001',
+			items: [{ issue: target, events: assign() }]
+		});
+		await Promise.all(base.pending);
+		const left = await ids();
+		expect(left).not.toContain('bulk-old');
+		expect(left).toHaveLength(1);
+		expect(base.sent.filter((m) => m.to === member.email)).toHaveLength(1);
+	});
+
+	it('NOTIFICATION_RETENTION_DAYS が 0 なら消さない', async () => {
+		base = createTestBase(db, { notificationRetentionDays: 0 });
+		const old = await insertOld(31 * DAY);
+		await run();
+		expect(await ids()).toContain(old);
+	});
+
+	it('通知を作らないときは消さない', async () => {
+		const old = await insertOld(31 * DAY);
+		await run([{ kind: 'assignees_added', assigneeIds: [] }]);
+		expect(await ids()).toEqual([old]);
+	});
+});

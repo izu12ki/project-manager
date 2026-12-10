@@ -4,6 +4,7 @@ import { uuidv7 } from 'uuidv7';
 import { extractMentionIds } from '#lib/mentions.ts';
 import type { Priority, StatusDef } from '#lib/labels.ts';
 import type { AppContext } from '../context';
+import type { BatchItem } from 'drizzle-orm/batch';
 import type { DB } from '../db';
 import { derivedId } from '../derived-id';
 import { comment, issue, notification, user, userIntegration } from '../db/schema';
@@ -28,6 +29,7 @@ import {
 	notificationMail
 } from './email';
 import type { BulkNotifyInput, IssueEvent, NotifyInput } from './events';
+import { pruneBulkNotifications, pruneIssueNotifications } from './retention';
 import { planNotifications, type Change, type PlannedNotification } from './recipients';
 
 export type { BulkNotifyInput, IssueEvent, NotifyInput } from './events';
@@ -276,7 +278,8 @@ export async function notify(
 					...n
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			await ctx.db.batch([first, ...rest]);
+			const prune = pruneIssueNotifications(ctx.db, ctx.notificationRetentionDays);
+			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 		}
 		await sendExternal(ctx, input, facts, planned);
 	} catch (e) {
@@ -352,7 +355,8 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 					...r
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			await ctx.db.batch([first, ...rest]);
+			const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays);
+			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 			await sendBulkExternal(ctx, input.project, rows);
 			return;
 		}
@@ -434,7 +438,22 @@ async function upsertOperationRows(
 			})
 			.returning({ id: notification.id, type: notification.type, count: notification.count })
 	);
-	const written = new Map((await ctx.db.batch([first, ...rest])).flat().map((r) => [r.id, r]));
+	const upserts = [first, ...rest];
+	const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays);
+	// 結果の先頭 upserts.length 個が upsert（returning あり）。最後の DELETE の結果は使わない
+	const results = await ctx.db.batch([...upserts, ...(prune ? [prune] : [])] as [
+		(typeof upserts)[number],
+		...BatchItem<'sqlite'>[]
+	]);
+	const written = new Map(
+		results
+			.slice(0, upserts.length)
+			.flat()
+			.map((r) => [
+				(r as { id: string }).id,
+				r as { id: string; type: BulkType; count: number | null }
+			])
+	);
 	const fresh = withIds.filter((r) => {
 		const after = written.get(r.id);
 		return after?.type === r.type && after.count === r.count;

@@ -37,8 +37,16 @@ describe('通知の索引', () => {
 
 	it('プロジェクトの削除で消す通知は部分索引で引く', async () => {
 		expect(await plan("delete from notification where project_id = 'p'")).toContain(
-			'notification_project_idx'
+			'notification_project_idx (project_id=?)'
 		);
+	});
+
+	it('まとめ通知の部分索引は (project_id, created_at)', async () => {
+		const db = await createTestDb();
+		const cols = await db.all<{ name: string }>(
+			sql.raw("select name from pragma_index_info('notification_project_idx') order by seqno")
+		);
+		expect(cols.map((c) => c.name)).toEqual(['project_id', 'created_at']);
 	});
 
 	it('通知の一覧は作成日時の索引で引く', async () => {

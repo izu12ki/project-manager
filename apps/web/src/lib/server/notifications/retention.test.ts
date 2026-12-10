@@ -38,12 +38,12 @@ describe('通知の保持期間', () => {
 		});
 		return id;
 	};
-	const insertOldBulk = (id: string, ago: number) =>
+	const insertOldBulk = (id: string, ago: number, projectId = project.id) =>
 		db.insert(notification).values({
 			id,
 			userId: member.id,
 			actorId: admin.id,
-			projectId: project.id,
+			projectId,
 			type: 'bulk_assigned',
 			count: 1,
 			createdAt: new Date(Date.now() - ago)
@@ -174,6 +174,21 @@ describe('通知の保持期間', () => {
 		expect(await ids()).not.toContain(id);
 	});
 
+	it('まとめ通知を作っても、ほかのプロジェクトの古いまとめ通知は消さない', async () => {
+		const other = await seedProject(db, { key: 'OTHER', members: [member] });
+		await insertOldBulk('bulk-other', 31 * DAY, other.id);
+		await insertOldBulk('bulk-old', 31 * DAY);
+		await notifyBulk(as(admin), { project, items: [{ issue: target, events: assign() }] });
+		await notifyBulk(as(admin), {
+			project,
+			opId: '0193f1c2-0000-4000-8000-000000000003',
+			items: [{ issue: target, events: assign() }]
+		});
+		const left = await ids();
+		expect(left).toContain('bulk-other');
+		expect(left).not.toContain('bulk-old');
+	});
+
 	it('29 日前のまとめ通知は、まとめ通知を作っても消さない', async () => {
 		await insertOldBulk('bulk-young', 29 * DAY);
 		await notifyBulk(as(admin), { project, items: [{ issue: target, events: assign() }] });
@@ -225,10 +240,14 @@ describe('通知の保持期間', () => {
 			expect(details.join('\n')).toContain('sqlite_autoindex_notification_1 (id<?)');
 		});
 
-		it('まとめ通知の削除は部分索引だけを読み、通知の全体は歩かない', async () => {
-			const details = await plan(pruneBulkNotifications(db, 30, 1));
-			expect(details.join('\n')).toContain('notification_project_idx');
+		it('まとめ通知の削除は、そのプロジェクトの古い行だけを部分索引の範囲で引く', async () => {
+			const details = await plan(pruneBulkNotifications(db, project.id, 30, 1));
+			expect(details.join('\n')).toContain(
+				'SEARCH notification USING INDEX notification_project_idx (project_id=? AND created_at<?)'
+			);
 			expect(details.some((d) => d.includes('SCAN notification'))).toBe(false);
+			// order by created_at は索引の順で済む（並べ替えの一時表を作らない）
+			expect(details.some((d) => d.includes('TEMP B-TREE'))).toBe(false);
 		});
 	});
 });

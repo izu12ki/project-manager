@@ -1,4 +1,4 @@
-import { and, asc, isNotNull, isNull, lt, or } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, or } from 'drizzle-orm';
 import type { BatchItem } from 'drizzle-orm/batch';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
@@ -15,10 +15,11 @@ import { notification } from '../db/schema';
  *   SHA-256 由来で時刻順でない）は、created_at で残す。
  * - 1 回に消す行数の上限は max(PRUNE_PER_WRITE, この batch で作る行数)。この書き込みで作るのと同じ数以上を消すので、
  *   古い通知が溜まり続けない。すでに溜まっている分は、1 回の書き込みで 5 行ずつ減らす。
- * - まとめ通知（project_id あり）は ID の範囲では引けないので、created_at と部分索引 notification_project_idx で引く。
- *   order by は付けない（付けると SQLite が主キーの索引を全通知にわたって歩く。部分索引にはまとめ通知しか
- *   入っていないので、order by がなければそれだけを読み、上限の件数が見つかった時点で止まる）。
- *   費用: 古い行が上限より少ないときは、保持期間のあいだ残るまとめ通知をすべて読む（まとめ通知は少ない）。
+ * - まとめ通知（project_id あり）は ID の範囲では引けないので、書き込むプロジェクトの分だけを部分索引
+ *   notification_project_idx (project_id, created_at) の範囲 `project_id = ? and created_at < ?` で引く。
+ *   範囲の中は消す行だけなので、読むのはほぼ消す行数で、残るまとめ通知の数によらない（プロジェクトで絞らずに
+ *   created_at で引くと、古い行が上限より少ないたびに、全プロジェクトの残るまとめ通知をすべて読む）。
+ *   ほかのプロジェクトの古いまとめ通知は、そのプロジェクトの次のまとめ通知（か、ID が uuidv7 なら上の範囲）で消える。
  */
 export const PRUNE_PER_WRITE = 5;
 
@@ -59,9 +60,13 @@ export function pruneIssueNotifications(
 	);
 }
 
-/** まとめ通知のうち、days 日より前のものを最大 max(PRUNE_PER_WRITE, written) 件消す。days が 0 なら消さない（null） */
+/**
+ * プロジェクト projectId のまとめ通知のうち、days 日より前のものを古い順に最大 max(PRUNE_PER_WRITE, written) 件消す。
+ * days が 0 なら消さない（null）
+ */
 export function pruneBulkNotifications(
 	db: DB,
+	projectId: string,
 	days: number,
 	/** この batch で作る通知の行数 */
 	written: number,
@@ -75,7 +80,10 @@ export function pruneBulkNotifications(
 			db
 				.select({ id: notification.id })
 				.from(notification)
-				.where(and(isNotNull(notification.projectId), lt(notification.createdAt, new Date(cutoff))))
+				.where(
+					and(eq(notification.projectId, projectId), lt(notification.createdAt, new Date(cutoff)))
+				)
+				.orderBy(asc(notification.createdAt))
 				.limit(Math.max(PRUNE_PER_WRITE, written))
 		)
 	);

@@ -354,7 +354,12 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 					...r
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays, rows.length);
+			const prune = pruneBulkNotifications(
+				ctx.db,
+				input.project.id,
+				ctx.notificationRetentionDays,
+				rows.length
+			);
 			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 			await sendBulkExternal(ctx, input.project, rows);
 			return;
@@ -437,7 +442,12 @@ async function upsertOperationRows(
 			})
 			.returning({ id: notification.id, type: notification.type, count: notification.count })
 	);
-	const prune = pruneBulkNotifications(ctx.db, ctx.notificationRetentionDays, rows.length);
+	const prune = pruneBulkNotifications(
+		ctx.db,
+		project.id,
+		ctx.notificationRetentionDays,
+		rows.length
+	);
 	const results = await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 	// 結果の先頭 rest.length + 1 個が upsert（returning あり）。最後の DELETE の結果は使わない
 	const written = new Map(

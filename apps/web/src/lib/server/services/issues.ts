@@ -596,11 +596,12 @@ export async function listBoard(
 		statuses.map((s) => [s.key, [] as BoardCard[]])
 	);
 	const totals: Record<Status, number> = Object.fromEntries(statuses.map((s) => [s.key, 0]));
-	// 文は並べ替えないので、position の小さい順（同じなら番号の小さい順）に並べてから列に分ける。完了の列だけ逆にする
-	rows.sort((a, b) =>
+	// 文は並べ替えないので、position の小さい順（同じなら番号の小さい順）に並べてから列に分ける。完了の列だけ逆にする。
+	// 読み取りの結果は共有なので、写しを並べ替える（db/read-batch.ts）
+	const sorted = rows.toSorted((a, b) =>
 		a.position < b.position ? -1 : a.position > b.position ? 1 : a.number - b.number
 	);
-	for (const row of rows) columns[row.status]?.push(toCard(row));
+	for (const row of sorted) columns[row.status]?.push(toCard(row));
 	columns[DONE_STATUS]?.reverse();
 	// 数はステータスの定義ごとに数える。ステータスを削除するとその課題は初期ステータスに移るので（deleteStatus）、
 	// 定義のないステータスの課題は無い
@@ -663,6 +664,9 @@ async function boardCardNamer(
 	const categories = known.categories.toSorted(
 		(a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1)
 	);
+	// カテゴリーの並びの順位。カードごとにカテゴリーの一覧を見ると、カテゴリー数 × カード数の CPU 時間がかかる
+	// （カテゴリーの数に上限はない）。カードの持つ ID だけを順位で並べる
+	const categoryRank = new Map(categories.map((c, i) => [c.id, i]));
 	const unknown = [...new Set(rows.flatMap((r) => r.assigneeIds))].filter(
 		(id) => !userName.has(id)
 	);
@@ -675,7 +679,6 @@ async function boardCardNamer(
 	}
 	return (row) => {
 		const type = row.typeId ? typeOf.get(row.typeId) : undefined;
-		const ids = new Set(row.categoryIds);
 		return {
 			id: row.id,
 			number: row.number,
@@ -687,8 +690,10 @@ async function boardCardNamer(
 			parentNumber: row.parentNumber,
 			milestoneName: (row.milestoneId ? milestoneName.get(row.milestoneId) : undefined) ?? null,
 			assigneeNames: row.assigneeIds.flatMap((id) => userName.get(id) ?? []),
-			categoryNames:
-				ids.size === 0 ? [] : categories.filter((c) => ids.has(c.id)).map((c) => c.name)
+			categoryNames: [...new Set(row.categoryIds)]
+				.flatMap((id) => categoryRank.get(id) ?? [])
+				.sort((a, b) => a - b)
+				.map((i) => categories[i].name)
 		};
 	};
 }

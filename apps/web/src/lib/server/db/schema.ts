@@ -583,9 +583,11 @@ export const notification = sqliteTable(
 		createdAt: createdAt()
 	},
 	(t) => [
-		index('notification_user_read_idx').on(t.userId, t.readAt),
 		index('notification_user_created_idx').on(t.userId, t.createdAt),
-		index('notification_project_idx').on(t.projectId),
+		// まとめ通知だけが project_id を持つ。外部キーの削除（project_id = ?）もこの部分索引で引ける
+		index('notification_project_idx')
+			.on(t.projectId)
+			.where(sql`${t.projectId} is not null`),
 		// 課題を開いたときに、その課題の自分宛ての未読だけを引く（markIssueRead・課題の詳細）
 		index('notification_user_issue_unread_idx')
 			.on(t.userId, t.issueId)

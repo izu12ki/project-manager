@@ -146,7 +146,7 @@ async function updateStatements(
 				issueId: cur.id,
 				actorId: ctx.actor.id,
 				changes: stored.changes,
-				descriptionDiff: stored.descriptionDiff ? Buffer.from(stored.descriptionDiff) : null
+				descriptionDiff: stored.descriptionDiff
 			});
 		}
 		if (patch.description !== undefined) {

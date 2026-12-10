@@ -54,7 +54,7 @@ import { notify } from '../notifications';
 import { dispatchWebhooks } from '../webhooks/dispatch';
 import { emptyToNull, parse } from '../validation';
 import { linkAttachmentsQuery } from './attachment-links';
-import { decompressDescriptionDiff, toStoredChanges } from './description-diff';
+import { blobBytes, decompressDescriptionDiff, toStoredChanges } from './description-diff';
 import {
 	categoriesQuery,
 	listStatusesOf,
@@ -1214,7 +1214,7 @@ async function applyPatch(
 						issueId: cur.id,
 						actorId: ctx.actor.id,
 						changes: stored.changes,
-						descriptionDiff: stored.descriptionDiff ? Buffer.from(stored.descriptionDiff) : null
+						descriptionDiff: stored.descriptionDiff
 					})
 				]
 			: []),
@@ -1281,15 +1281,6 @@ export async function readDescriptionDiff(
 	const raw: unknown = rows[0]?.diff;
 	if (raw == null) throw new AppError('not_found', '本文の変更履歴が見つかりません');
 	return decompressDescriptionDiff(blobBytes(raw));
-}
-
-/** ドライバーが返す BLOB（libsql は Buffer、D1 は ArrayBuffer か数値の配列のことがある）を Uint8Array にそろえる */
-function blobBytes(raw: unknown): Uint8Array {
-	if (raw instanceof Uint8Array) return raw;
-	if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
-	if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-	if (Array.isArray(raw)) return Uint8Array.from(raw as number[]);
-	throw new AppError('not_found', '本文の変更履歴が読めません');
 }
 
 /**

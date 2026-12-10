@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { AppError } from '../errors';
 import {
+	blobBytes,
 	compressDescriptionDiff,
 	decompressDescriptionDiff,
 	toStoredChanges
@@ -36,7 +38,8 @@ describe('description-diff', () => {
 			{ field: 'title', from: 'A', to: 'B' },
 			{ field: 'description', from: null, to: null }
 		]);
-		expect(stored.descriptionDiff).toBeInstanceOf(Uint8Array);
+		// insert にそのまま渡せる形（blob の buffer モードの列は Buffer）
+		expect(stored.descriptionDiff).toBeInstanceOf(Buffer);
 		expect(await decompressDescriptionDiff(stored.descriptionDiff!)).toEqual({
 			before: '',
 			after: '本文'
@@ -52,5 +55,26 @@ describe('description-diff', () => {
 		// すでに null の本文の項目も圧縮しない
 		const nulls = await toStoredChanges([{ field: 'description', from: null, to: null }]);
 		expect(nulls.descriptionDiff).toBeNull();
+	});
+
+	it('blobBytes は Buffer・ArrayBuffer・数値の配列を Uint8Array にそろえる', () => {
+		for (const raw of [Buffer.from([1, 2, 3]), new Uint8Array([1, 2, 3]).buffer, [1, 2, 3]]) {
+			const bytes = blobBytes(raw);
+			expect(bytes).toBeInstanceOf(Uint8Array);
+			expect([...bytes]).toEqual([1, 2, 3]);
+		}
+	});
+
+	it('blobBytes は知らない形を内部エラー（AppError でない）にする', () => {
+		for (const raw of ['abc', 1, { a: 1 }]) {
+			let thrown: unknown;
+			try {
+				blobBytes(raw);
+			} catch (e) {
+				thrown = e;
+			}
+			expect(thrown).toBeInstanceOf(Error);
+			expect(thrown).not.toBeInstanceOf(AppError);
+		}
 	});
 });

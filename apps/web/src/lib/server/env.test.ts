@@ -29,9 +29,13 @@ describe('readEnv', () => {
 		expect(readEnv(ok).NOTIFICATION_RETENTION_DAYS).toBe(30);
 	});
 	it('NOTIFICATION_RETENTION_DAYS は数字の文字列と数値を受け付け、0 は消さない設定', () => {
-		expect(readEnv({ ...ok, NOTIFICATION_RETENTION_DAYS: '7' }).NOTIFICATION_RETENTION_DAYS).toBe(7);
+		expect(readEnv({ ...ok, NOTIFICATION_RETENTION_DAYS: '7' }).NOTIFICATION_RETENTION_DAYS).toBe(
+			7
+		);
 		expect(readEnv({ ...ok, NOTIFICATION_RETENTION_DAYS: 7 }).NOTIFICATION_RETENTION_DAYS).toBe(7);
-		expect(readEnv({ ...ok, NOTIFICATION_RETENTION_DAYS: '0' }).NOTIFICATION_RETENTION_DAYS).toBe(0);
+		expect(readEnv({ ...ok, NOTIFICATION_RETENTION_DAYS: '0' }).NOTIFICATION_RETENTION_DAYS).toBe(
+			0
+		);
 	});
 	it('NOTIFICATION_RETENTION_DAYS が整数でなければ名前の分かるエラー', () => {
 		for (const bad of ['', '-1', '1.5', 'abc', -1]) {

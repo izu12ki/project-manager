@@ -68,13 +68,14 @@
 		</div>
 		<ul class="list">
 			{#each data.members as m (m.id)}
-				<li class="member">
+				<li class="member" class:opacity-65={m.disabled}>
 					<span class="avatar" style:--c={colorFor(m.name)}>{m.name[0]}</span>
 					<div class="grid min-w-0" style="line-height: 1.3">
 						<span class="font-medium">{m.name}</span>
 						<span class="truncate text-[0.8125rem] text-muted-foreground">{m.email}</span>
 					</div>
 					<RolePill role={m.role} />
+					{#if m.disabled}<span class="pill pill-muted">無効</span>{/if}
 					{#if m.leaves.length > 0}
 						<ConfirmAction
 							action="?/removeMember"

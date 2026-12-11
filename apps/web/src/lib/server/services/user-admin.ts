@@ -1,8 +1,8 @@
 // ユーザー管理の画面（管理者だけ）に要る行を 1 回の batch（D1 への 1 往復）で引く
-import { asc, isNull } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 import { authorize } from '../authz';
 import type { AppContext } from '../context';
-import { invitation, project, team } from '../db/schema';
+import { invitation, project, projectTeam, team } from '../db/schema';
 import {
 	invitationProjectsQuery,
 	invitationTeamsQuery,
@@ -18,7 +18,7 @@ export async function getUserAdminRows(ctx: AppContext) {
 		.select({ id: invitation.id })
 		.from(invitation)
 		.where(isNull(invitation.acceptedAt));
-	const [users, invitations, invitationProjects, invitationTeams, projects, teams] =
+	const [users, invitations, invitationProjects, invitationTeams, projects, teams, teamProjects] =
 		await ctx.readBatch([
 			usersQuery(db),
 			pendingInvitationsQuery(db),
@@ -26,12 +26,22 @@ export async function getUserAdminRows(ctx: AppContext) {
 			invitationTeamsQuery(db, pendingIds),
 			// 招待で選べるプロジェクト（アーカイブしたものは除く）とチーム
 			db.select().from(project).where(isNull(project.archivedAt)).orderBy(asc(project.name)),
-			db.select({ id: team.id, name: team.name }).from(team).orderBy(asc(team.name))
+			db.select({ id: team.id, name: team.name }).from(team).orderBy(asc(team.name)),
+			// どのチームがどのプロジェクトに入っているか（招待で選ぶとき、入るプロジェクトを見せる）
+			db
+				.select({ teamId: projectTeam.teamId, key: project.key })
+				.from(projectTeam)
+				.innerJoin(project, eq(project.id, projectTeam.projectId))
+				.where(isNull(project.archivedAt))
+				.orderBy(asc(project.key))
 		]);
 	return {
 		users,
 		invitations: toPendingInvitations(invitations, invitationProjects, invitationTeams),
 		projects,
-		teams
+		teams: teams.map((t) => ({
+			...t,
+			projectKeys: teamProjects.filter((tp) => tp.teamId === t.id).map((tp) => tp.key)
+		}))
 	};
 }

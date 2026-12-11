@@ -543,6 +543,18 @@ describe('invitations', () => {
 			});
 		});
 
+		it('チームしか選んでいない招待のチームを消すと、再発行は専用のメッセージで断る', async () => {
+			const ctx = ctxOf(base, admin);
+			await createInvitation(ctx, { email: 't@example.com', role: 'member', teamIds: [teamId] });
+			const [pending] = await listPendingInvitations(ctx);
+			await deleteTeam(ctx, teamId);
+			await expect(reissueInvitation(ctx, pending.id)).rejects.toMatchObject({
+				code: 'validation',
+				message:
+					'この招待の参加プロジェクトとチームがなくなりました。招待を取り消して、招待し直してください'
+			});
+		});
+
 		it('受ける前にチームを消しても受け入れられる', async () => {
 			const ctx = ctxOf(base, admin);
 			const { url } = await createInvitation(ctx, {

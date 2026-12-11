@@ -403,11 +403,14 @@
 			<div class="grid">
 				<div class="pb-1 text-[0.8125rem] font-medium text-muted-foreground">招待中</div>
 				{#each data.invitations as inv (inv.id)}
+					{@const teamNames = inv.teams
+						.filter((t) => data.projectTeams.some((pt) => pt.id === t.id))
+						.map((t) => t.name)}
 					<div class="invite">
 						<Mail size={16} class="shrink-0 text-muted-foreground" />
 						<span class="min-w-40 flex-1 truncate">{inv.email}</span>
-						{#if inv.teams.length > 0}<span class="text-[0.8125rem] text-muted-foreground">
-								チーム: {inv.teams.map((t) => t.name).join('、')}
+						{#if teamNames.length > 0}<span class="text-[0.8125rem] text-muted-foreground">
+								チーム: {teamNames.join('、')}
 							</span>{/if}
 						{#if inv.expired}<span class="pill pill-urgent">期限切れ</span>{/if}
 						<form method="POST" action="?/reissue" use:enhance>

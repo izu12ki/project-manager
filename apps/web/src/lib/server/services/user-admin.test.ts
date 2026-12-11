@@ -9,7 +9,7 @@ import {
 } from '../test-utils';
 import { createInvitation, listPendingInvitations } from './invitations';
 import { listProjects } from './projects';
-import { createTeam } from './teams';
+import { addProjectTeam, createTeam } from './teams';
 import { getUserAdminRows } from './user-admin';
 import { listUsers } from './users';
 
@@ -24,6 +24,7 @@ describe('getUserAdminRows', () => {
 		const ctx = ctxOf(base, admin);
 		const { id: dev } = await createTeam(ctx, { name: '開発' });
 		const { id: sales } = await createTeam(ctx, { name: '営業' });
+		await addProjectTeam(ctx, 'ACME', dev);
 		await createInvitation(
 			ctx,
 			{ email: 'new@example.com', role: 'guest', projectIds: [acmeId], teamIds: [dev] },
@@ -39,8 +40,8 @@ describe('getUserAdminRows', () => {
 			invitations: await listPendingInvitations(ctx),
 			projects: (await listProjects(ctx)).filter((p) => !p.archivedAt),
 			teams: [
-				{ id: sales, name: '営業' },
-				{ id: dev, name: '開発' }
+				{ id: sales, name: '営業', projectKeys: [] },
+				{ id: dev, name: '開発', projectKeys: ['ACME'] }
 			]
 		});
 		const projectsByEmail = Object.fromEntries(

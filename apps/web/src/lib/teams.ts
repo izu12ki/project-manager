@@ -1,7 +1,5 @@
 // チームの表示に使う純粋な関数。ブラウザとサーバーの両方で使う（$lib/server を import しない）。
-import type { ROLE_LABEL } from '#lib/labels.ts';
-
-type Role = keyof typeof ROLE_LABEL;
+import type { Role } from '#lib/server/authz.ts';
 
 /** プロジェクトの参加者ごとに、個人で追加したか・どのチーム経由か（チームは teams の並び順） */
 export function memberSources(

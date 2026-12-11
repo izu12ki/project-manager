@@ -98,7 +98,11 @@
 							<MultiSelect
 								id="invite-team"
 								name="teamIds"
-								options={data.teams.map((t) => ({ value: t.id, label: t.name }))}
+								options={data.teams.map((t) => ({
+									value: t.id,
+									label:
+										t.projectKeys.length > 0 ? `${t.name}（${t.projectKeys.join('、')}）` : t.name
+								}))}
 								aria-describedby="invite-team-hint"
 							/>
 							<p class="hint" id="invite-team-hint">

@@ -26,6 +26,8 @@ import { byProjectId, type ProjectCond } from './project-access';
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const INVALID_INVITE = '招待リンクが無効か、期限切れです。管理者に再発行を依頼してください';
+const NO_PROJECT_OR_TEAM_LEFT =
+	'この招待の参加プロジェクトとチームがなくなりました。招待を取り消して、招待し直してください';
 const NO_PROJECT_OR_TEAM = '参加プロジェクトかチームを選択してください';
 
 const CreateInput = v.object({
@@ -258,13 +260,19 @@ export async function reissueInvitation(
 	const row = await findPending(ctx, invitationId);
 	// 期限切れの招待は createInvitation で引き継がれないので、参加プロジェクトとチームをここで渡す
 	const refs = await refsOf(ctx, [row.id]);
+	const projectIds = (refs.projects.get(row.id) ?? []).map((p) => p.id);
+	const teamIds = (refs.teams.get(row.id) ?? []).map((t) => t.id);
+	// 選んでいたチームを消した招待は空になる。再発行の画面には選ぶ欄がないので、作り直しを案内する
+	if (row.role !== 'admin' && projectIds.length === 0 && teamIds.length === 0) {
+		throw new AppError('validation', NO_PROJECT_OR_TEAM_LEFT);
+	}
 	const { url } = await createInvitation(
 		ctx,
 		{
 			email: row.email,
 			role: row.role,
-			projectIds: (refs.projects.get(row.id) ?? []).map((p) => p.id),
-			teamIds: (refs.teams.get(row.id) ?? []).map((t) => t.id),
+			projectIds,
+			teamIds,
 			name: row.name ?? ''
 		},
 		{ sendMail: false }

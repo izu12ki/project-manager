@@ -71,6 +71,9 @@
 		const home = { label: 'プロジェクト', href: '/' };
 		if (path === '/admin/projects/new') return [home, { label: '新規プロジェクト' }];
 		if (path.startsWith('/admin/users')) return [{ label: '管理' }, { label: 'ユーザー' }];
+		if (path === '/admin/teams') return [{ label: '管理' }, { label: 'チーム' }];
+		if (path.startsWith('/admin/teams/'))
+			return [{ label: '管理' }, { label: 'チーム', href: '/admin/teams' }];
 		if (path === '/admin/settings') return [{ label: '管理' }, { label: '設定' }];
 		if (path === '/account') return [{ label: 'アカウント' }];
 		if (path === '/notifications') return [{ label: '通知' }];

@@ -18,6 +18,7 @@ import {
 import { getIssueDetailRows } from '#lib/server/services/issue-detail.ts';
 import {
 	listIssueChanges,
+	readDescriptionDiff,
 	listParentCandidates,
 	updateIssue
 } from '#lib/server/services/issues.ts';
@@ -135,6 +136,15 @@ export const getChanges = query(IssueRef, ({ key, number }) => {
 	const ctx = remoteContext();
 	return runQuery(() => listIssueChanges(ctx, key, number));
 });
+
+/** 履歴の本文の変更前後（圧縮して残してあるので、差分を開いたときに 1 件だけ読む） */
+export const getDescriptionDiff = query(
+	v.object({ ...IssueRefFields, changeId: v.string() }),
+	({ key, number, changeId }) => {
+		const ctx = remoteContext();
+		return runQuery(() => readDescriptionDiff(ctx, key, number, changeId));
+	}
+);
 
 export const getAttachments = query(IssueRef, ({ key, number }) => {
 	const ctx = remoteContext();

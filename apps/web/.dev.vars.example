@@ -5,3 +5,5 @@ MAIL_PROVIDER=console
 # MAIL_API_KEY=
 # MAIL_FROM=Tact <noreply@example.com>
 # SLACK_BOT_TOKEN=xoxb-...
+# 作ってから何日より前の通知を消すか。0 は消さない（未設定なら 30）
+# NOTIFICATION_RETENTION_DAYS=30

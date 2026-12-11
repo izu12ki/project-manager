@@ -27,6 +27,7 @@ import {
 	listBoard,
 	listDeletedIssues,
 	listIssueChanges,
+	readDescriptionDiff,
 	listIssues,
 	listTimeline,
 	moveIssue,
@@ -815,13 +816,47 @@ describe('issues', () => {
 		expect(changes[0]).toMatchObject({ actorId: guest.id, actorName: 'guest' });
 		expect(changes[0].changes).toEqual([
 			{ field: 'title', from: 'A', to: 'B' },
-			{ field: 'description', from: '', to: '本文' },
+			{ field: 'description', from: null, to: null },
 			{ field: 'type', from: 'タスク', to: 'バグ' },
 			{ field: 'status', from: '未着手', to: '進行中' },
 			{ field: 'priority', from: 'なし', to: '高' },
 			{ field: 'assignee', from: null, to: 'member' },
 			{ field: 'dueDate', from: null, to: '2026-12-31' }
 		]);
+		expect(changes[0].hasDescriptionDiff).toBe(true);
+		expect(await readDescriptionDiff(as(member), 'ACME', 1, changes[0].id)).toEqual({
+			before: '',
+			after: '本文'
+		});
+	});
+
+	it('本文を変えない更新の履歴には本文の差分がなく、差分は参加者だけが読める', async () => {
+		await createIssue(as(member), 'ACME', { title: 'A' });
+		await createIssue(as(member), 'ACME', { title: 'B' });
+		await updateIssue(as(member), 'ACME', 1, { title: 'A2' });
+		await updateIssue(as(member), 'ACME', 1, { description: '本文' });
+		await updateIssue(as(member), 'ACME', 2, { description: '別の本文' });
+		const [titleOnly, withDesc] = await listIssueChanges(as(member), 'ACME', 1);
+		expect(titleOnly.hasDescriptionDiff).toBe(false);
+		expect(withDesc.hasDescriptionDiff).toBe(true);
+		expect(withDesc).not.toHaveProperty('descriptionDiff');
+		// 差分のない行
+		await expect(readDescriptionDiff(as(member), 'ACME', 1, titleOnly.id)).rejects.toMatchObject({
+			code: 'not_found'
+		});
+		// 参加していない人
+		const outsider = await seedUser(db, 'member', 'outsider');
+		await expect(readDescriptionDiff(as(outsider), 'ACME', 1, withDesc.id)).rejects.toMatchObject({
+			code: 'not_found'
+		});
+		// ほかの課題の changeId
+		await expect(readDescriptionDiff(as(member), 'ACME', 2, withDesc.id)).rejects.toMatchObject({
+			code: 'not_found'
+		});
+		// 存在しない changeId
+		await expect(readDescriptionDiff(as(member), 'ACME', 1, 'nope')).rejects.toMatchObject({
+			code: 'not_found'
+		});
 	});
 
 	it('カテゴリーの変更は前後の全カテゴリー名で残り、並び順だけの違いは変更にならない', async () => {

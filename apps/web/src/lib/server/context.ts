@@ -19,6 +19,8 @@ export interface BaseContext {
 	/** 外部 HTTP 呼び出し（Slack API）。テストで差し替える */
 	fetch: typeof fetch;
 	baseUrl: string;
+	/** 作ってから何日より前の通知を消すか。0 は消さない */
+	notificationRetentionDays: number;
 	hashPassword: (password: string) => Promise<string>;
 	/** リクエスト内で読み取り結果を共有するキャッシュ。未指定ならキャッシュしない。 */
 	memo?: Map<string, Promise<unknown>>;

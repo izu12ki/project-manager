@@ -19,6 +19,7 @@ import { dispatchWebhooks } from '../webhooks/dispatch';
 import { parse } from '../validation';
 import { getHeavyOpsPolicy } from './instance-settings';
 import { linkAttachmentsQuery } from './attachment-links';
+import { toStoredChanges } from './description-diff';
 import {
 	assertOneLevel,
 	categoryIdsValue,
@@ -111,7 +112,7 @@ type HookItem = { issueId: string; changes: IssueChangeItem[] };
  * 一括の更新の書き込み（課題の更新・編集履歴・本文の添付の紐付け）を組み立てる。patch の position は呼び出し側で振っておく。
  * 一括 API と画面のまとめて操作の両方から使う
  */
-function updateStatements(
+async function updateStatements(
 	ctx: AppContext,
 	projectId: string,
 	fields: FieldSets,
@@ -138,7 +139,15 @@ function updateStatements(
 		const changes = describeChanges(fields, cur, patch, otherUsers);
 		if (changes.length > 0) {
 			hookItems.push({ issueId: cur.id, changes });
-			changeRows.push({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes });
+			// 履歴の行の本文は圧縮して別の列に入れる（Webhook に渡す hookItems は変えない）
+			const stored = await toStoredChanges(changes);
+			changeRows.push({
+				id: uuidv7(),
+				issueId: cur.id,
+				actorId: ctx.actor.id,
+				changes: stored.changes,
+				descriptionDiff: stored.descriptionDiff
+			});
 		}
 		if (patch.description !== undefined) {
 			const link = linkAttachmentsQuery(ctx, { projectId, issueId: cur.id }, patch.description);
@@ -288,7 +297,7 @@ export async function bulkUpdateIssues(
 	for (const { patch } of changed) {
 		if (patch.status !== undefined) patch.position = positionOf(patch.status);
 	}
-	const { stmts, hookItems } = updateStatements(ctx, p.id, fields, changed, otherUsers);
+	const { stmts, hookItems } = await updateStatements(ctx, p.id, fields, changed, otherUsers);
 	// 自分の更新では、自分のウォッチを未読にしない（トリガーが立てた分を外す）
 	stmts.push(
 		clearOwnWatchUnread(
@@ -400,7 +409,7 @@ export async function bulkEditIssues(
 	const positions = generateNKeysBetween(tail, null, moving.length);
 	moving.forEach((t, i) => (t.patch.position = positions[i]));
 	const otherUsers = await loadFormerAssigneeNames(ctx.db, fields, changed);
-	const { stmts, hookItems } = updateStatements(ctx, p.id, fields, changed, otherUsers);
+	const { stmts, hookItems } = await updateStatements(ctx, p.id, fields, changed, otherUsers);
 	const now = new Date();
 	const commentRows = commented.map((t) => ({
 		id: t.commentId!,

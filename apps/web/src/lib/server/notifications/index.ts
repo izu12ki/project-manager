@@ -28,6 +28,7 @@ import {
 	notificationMail
 } from './email';
 import type { BulkNotifyInput, IssueEvent, NotifyInput } from './events';
+import { pruneBulkNotifications, pruneIssueNotifications } from './retention';
 import { planNotifications, type Change, type PlannedNotification } from './recipients';
 
 export type { BulkNotifyInput, IssueEvent, NotifyInput } from './events';
@@ -276,7 +277,8 @@ export async function notify(
 					...n
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			await ctx.db.batch([first, ...rest]);
+			const prune = pruneIssueNotifications(ctx.db, ctx.notificationRetentionDays, planned.length);
+			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 		}
 		await sendExternal(ctx, input, facts, planned);
 	} catch (e) {
@@ -352,7 +354,13 @@ export async function notifyBulk(ctx: AppContext, input: BulkNotifyInput): Promi
 					...r
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			await ctx.db.batch([first, ...rest]);
+			const prune = pruneBulkNotifications(
+				ctx.db,
+				input.project.id,
+				ctx.notificationRetentionDays,
+				rows.length
+			);
+			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
 			await sendBulkExternal(ctx, input.project, rows);
 			return;
 		}
@@ -399,6 +407,15 @@ const rankSql = (col: SQL | typeof notification.type) =>
 	sql`(case ${col} when 'bulk_assigned' then 3 when 'bulk_mentioned' then 2 else 1 end)`;
 
 /**
+ * 画面のまとめて操作（opId あり）の通知の ID。操作と受け取る人から決める（送り直しても同じ行）。
+ * 先頭の 16 進 1 桁を f にして、どの uuidv7（今の時刻では先頭が 0）よりも大きくする。課題ごとの通知の削除は
+ * `id < その時刻の最小の uuidv7` の範囲を読むので（retention.ts）、その範囲に入って毎回読まれることがない
+ */
+async function bulkNotificationId(opId: string, userId: string): Promise<string> {
+	return `f${(await derivedId('bulk-notification', opId, userId)).slice(1)}`;
+}
+
+/**
  * 画面のまとめて操作（opId あり）の通知。行の ID を操作と受け取る人から決め、2 回目以降のリクエストでは同じ行に
  * 足す: 強い理由なら型と件数を置き換え、同じ理由なら件数を足し、弱い理由なら変えない（足したら未読に戻す）。
  * メール・Slack は、その人の行を初めて作ったときと、強い理由に上がったときだけ送る。
@@ -412,7 +429,7 @@ async function upsertOperationRows(
 	rows: BulkRow[]
 ): Promise<void> {
 	const withIds = await Promise.all(
-		rows.map(async (r) => ({ ...r, id: await derivedId('bulk-notification', opId, r.userId) }))
+		rows.map(async (r) => ({ ...r, id: await bulkNotificationId(opId, r.userId) }))
 	);
 	const excluded = sql.raw('excluded.type');
 	const stronger = sql`${rankSql(excluded)} > ${rankSql(notification.type)}`;
@@ -434,7 +451,19 @@ async function upsertOperationRows(
 			})
 			.returning({ id: notification.id, type: notification.type, count: notification.count })
 	);
-	const written = new Map((await ctx.db.batch([first, ...rest])).flat().map((r) => [r.id, r]));
+	const prune = pruneBulkNotifications(
+		ctx.db,
+		project.id,
+		ctx.notificationRetentionDays,
+		rows.length
+	);
+	const results = await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
+	// 結果の先頭 rest.length + 1 個が upsert（returning あり）。最後の DELETE の結果は使わない。
+	// batch の結果は要素の型が緩いので、upsert の文の型で受け、returning の列を変えたらここで型エラーにする
+	const upserted: Awaited<typeof first>[] = results.slice(0, rest.length + 1);
+	const written = new Map<string, Pick<typeof notification.$inferSelect, 'id' | 'type' | 'count'>>(
+		upserted.flat().map((r) => [r.id, r])
+	);
 	const fresh = withIds.filter((r) => {
 		const after = written.get(r.id);
 		return after?.type === r.type && after.count === r.count;

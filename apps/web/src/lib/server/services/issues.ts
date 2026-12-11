@@ -54,6 +54,7 @@ import { notify } from '../notifications';
 import { dispatchWebhooks } from '../webhooks/dispatch';
 import { emptyToNull, parse } from '../validation';
 import { linkAttachmentsQuery } from './attachment-links';
+import { blobBytes, decompressDescriptionDiff, toStoredChanges } from './description-diff';
 import {
 	categoriesQuery,
 	listStatusesOf,
@@ -1202,13 +1203,19 @@ async function applyPatch(
 		.update(issue)
 		.set(issueSetValues(cur.projectId, patch))
 		.where(eq(issue.id, cur.id));
+	// 履歴の行の本文は圧縮して別の列に入れる（Webhook に渡す changes は全文のまま）
+	const stored = await toStoredChanges(changes);
 	await ctx.db.batch([
 		update,
 		...(changes.length > 0
 			? [
-					ctx.db
-						.insert(issueChange)
-						.values({ id: uuidv7(), issueId: cur.id, actorId: ctx.actor.id, changes })
+					ctx.db.insert(issueChange).values({
+						id: uuidv7(),
+						issueId: cur.id,
+						actorId: ctx.actor.id,
+						changes: stored.changes,
+						descriptionDiff: stored.descriptionDiff
+					})
 				]
 			: []),
 		...also,
@@ -1237,6 +1244,10 @@ export async function listIssueChanges(ctx: AppContext, key: string, number: num
 				actorId: issueChange.actorId,
 				actorName: user.name,
 				changes: issueChange.changes,
+				// 圧縮した本文の差分は読まない（開いたときに readDescriptionDiff で 1 件だけ読む）
+				hasDescriptionDiff: sql<boolean>`${issueChange.descriptionDiff} is not null`.mapWith(
+					Boolean
+				),
 				createdAt: issueChange.createdAt
 			})
 			.from(issueChange)
@@ -1247,6 +1258,29 @@ export async function listIssueChanges(ctx: AppContext, key: string, number: num
 	]);
 	checkProjectAccess(ctx, access);
 	return rows;
+}
+
+/** 履歴の 1 件の本文の変更前後。権限は listIssueChanges と同じ。行がない・その課題の行でない・差分がないときは not_found */
+export async function readDescriptionDiff(
+	ctx: AppContext,
+	key: string,
+	number: number,
+	changeId: string
+): Promise<{ before: string; after: string }> {
+	const { db } = ctx;
+	const of = ofProject(db, key);
+	const [access, rows] = await ctx.readBatch([
+		projectAccessRead(ctx, key),
+		db
+			.select({ diff: issueChange.descriptionDiff })
+			.from(issueChange)
+			.innerJoin(issue, eq(issue.id, issueChange.issueId))
+			.where(and(eq(issueChange.id, changeId), of(issue.projectId), eq(issue.number, number)))
+	]);
+	checkProjectAccess(ctx, access);
+	const raw: unknown = rows[0]?.diff;
+	if (raw == null) throw new AppError('not_found', '本文の変更履歴が見つかりません');
+	return decompressDescriptionDiff(blobBytes(raw));
 }
 
 /**

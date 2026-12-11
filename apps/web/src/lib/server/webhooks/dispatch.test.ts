@@ -236,6 +236,15 @@ describe('dispatchWebhooks', () => {
 		expect(body).not.toHaveProperty('issue');
 	});
 
+	it('1 件の更新の Webhook は本文の前後の全文を送る', async () => {
+		await seedIssues('x');
+		await updateIssue(as(member), 'ACME', 1, { description: '本文' });
+		await flush();
+		expect(posts).toHaveLength(1);
+		expect(posts[0].body.event).toBe('issue_updated');
+		expect(posts[0].body.changes).toContainEqual({ field: 'description', from: '', to: '本文' });
+	});
+
 	it('一括の本文に description の全文を入れない', async () => {
 		await seedIssues('x', 'y');
 		await bulkUpdateIssues(

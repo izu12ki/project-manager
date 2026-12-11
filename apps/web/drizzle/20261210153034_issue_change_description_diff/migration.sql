@@ -1,0 +1,1 @@
+ALTER TABLE `issue_change` ADD `description_diff` blob;

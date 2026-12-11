@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, not, sql, type SQL } from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
 import { union } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
@@ -13,6 +13,7 @@ import { AppError } from '../errors';
 import { parse } from '../validation';
 import { defaultFieldInserts } from './issue-fields';
 import { byProjectId, type ProjectCond } from './project-access';
+import { teamPathExists } from './teams';
 
 export type ProjectRow = typeof project.$inferSelect;
 
@@ -223,16 +224,36 @@ export async function addMember(ctx: AppContext, key: string, userId: string): P
 			'追加できないユーザーです（管理者は全プロジェクトに参加済みです）'
 		);
 	}
-	await ctx.db.insert(projectMember).values({ projectId: p.id, userId }).onConflictDoNothing();
+	// チーム経由で入っていれば、個人としても追加した印を立てる（チームから外れても残る）
+	await ctx.db
+		.insert(projectMember)
+		.values({ projectId: p.id, userId, direct: true })
+		.onConflictDoUpdate({
+			target: [projectMember.projectId, projectMember.userId],
+			set: { direct: true }
+		});
 }
 
 export async function removeMember(ctx: AppContext, key: string, userId: string): Promise<void> {
 	authorize(ctx.actor, 'project:manage');
 	const p = await requireProject(ctx, key);
+	const row = and(eq(projectMember.projectId, p.id), eq(projectMember.userId, userId));
+	const [m] = await ctx.db
+		.select({ direct: projectMember.direct, viaTeam: sql`${teamPathExists()}`.mapWith(Boolean) })
+		.from(projectMember)
+		.where(row);
+	if (m && !m.direct && m.viaTeam) {
+		throw new AppError(
+			'validation',
+			'チーム経由で参加しているので、個人としては外せません。チームから外すか、このプロジェクトからチームを外してください'
+		);
+	}
+	// チーム経由でも入っていれば、個人として追加した印だけを外す（参加は残る）。そうでなければ行を消す。
 	// 担当から外す処理は project_member_unassign トリガーが行う
-	await ctx.db
-		.delete(projectMember)
-		.where(and(eq(projectMember.projectId, p.id), eq(projectMember.userId, userId)));
+	await ctx.db.batch([
+		ctx.db.update(projectMember).set({ direct: false }).where(and(row, teamPathExists())),
+		ctx.db.delete(projectMember).where(and(row, not(teamPathExists())))
+	]);
 }
 
 /** 担当者にできる人（有効な管理者と参加者）。batch にも入れられる */

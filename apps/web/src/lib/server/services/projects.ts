@@ -8,7 +8,7 @@ import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { COLORS } from '#lib/labels.ts';
 import { PROJECT_KEY_PATTERN, PROJECT_KEY_RULE } from '#lib/project-key.ts';
-import { issue, project, projectMember, user } from '../db/schema';
+import { project, projectMember, user } from '../db/schema';
 import { AppError } from '../errors';
 import { parse } from '../validation';
 import { defaultFieldInserts } from './issue-fields';
@@ -229,22 +229,10 @@ export async function addMember(ctx: AppContext, key: string, userId: string): P
 export async function removeMember(ctx: AppContext, key: string, userId: string): Promise<void> {
 	authorize(ctx.actor, 'project:manage');
 	const p = await requireProject(ctx, key);
-	await ctx.db.batch([
-		ctx.db
-			.delete(projectMember)
-			.where(and(eq(projectMember.projectId, p.id), eq(projectMember.userId, userId))),
-		ctx.db
-			.update(issue)
-			.set({
-				assigneeIds: sql`(select json_group_array(value) from json_each(${issue.assigneeIds}) where value != ${userId})`
-			})
-			.where(
-				and(
-					eq(issue.projectId, p.id),
-					sql`exists (select 1 from json_each(${issue.assigneeIds}) where value = ${userId})`
-				)
-			)
-	]);
+	// 担当から外す処理は project_member_unassign トリガーが行う
+	await ctx.db
+		.delete(projectMember)
+		.where(and(eq(projectMember.projectId, p.id), eq(projectMember.userId, userId)));
 }
 
 /** 担当者にできる人（有効な管理者と参加者）。batch にも入れられる */

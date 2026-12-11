@@ -45,9 +45,9 @@ describe('db/limits', () => {
 		expect(rows.map((r) => r.n)).toEqual([1, 3]);
 	});
 
-	it('insertChunks: 3 列のテーブル（project_member）120 行は 33 行ずつ', () => {
+	it('insertChunks: 4 列のテーブル（project_member）120 行は 25 行ずつ', () => {
 		const rows = Array.from({ length: 120 }, (_, i) => ({ projectId: 'p', userId: `u${i}` }));
-		expect(insertChunks(projectMember, rows).map((c) => c.length)).toEqual([33, 33, 33, 21]);
+		expect(insertChunks(projectMember, rows).map((c) => c.length)).toEqual([25, 25, 25, 25, 20]);
 	});
 
 	it('emulateD1: transaction は失敗する', async () => {

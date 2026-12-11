@@ -4,7 +4,12 @@
 	import { page } from '$app/state';
 	import { dndzone, type DndEvent } from 'svelte-dnd-action';
 	import type { Attachment } from 'svelte/attachments';
-	import { BOARD_COLUMN_MAX, BOARD_PAGE_SIZE, type BoardLimits } from '#lib/board-limits.ts';
+	import {
+		BOARD_COLUMN_MAX,
+		BOARD_PAGE_SIZE,
+		canRaiseLimit,
+		type BoardLimits
+	} from '#lib/board-limits.ts';
 	import IssueTypeTag from '#lib/components/IssueTypeTag.svelte';
 	import {
 		DONE_STATUS,
@@ -31,6 +36,9 @@
 	const scope = $derived(`${params.key}\n${page.url.searchParams.get('milestone') ?? ''}`);
 	const limits = $derived(loaded.scope === scope ? loaded.limits : {});
 	const limitOf = (status: Status) => limits[status] ?? BOARD_PAGE_SIZE;
+	/** その列の続きを読み込めるか（数を変えた列が多すぎると、サーバーはそれ以外の列の数を無視する） */
+	const canLoadMore = (status: Status) =>
+		limitOf(status) < BOARD_COLUMN_MAX && canRaiseLimit(limits, status);
 	const ref = $derived(boardArg(params.key, page.url.searchParams, limits));
 	const board = $derived(await getBoard(ref));
 
@@ -62,7 +70,7 @@
 	/** 列の続きを BOARD_PAGE_SIZE 件読み込む（getBoard の引数の、その列の数を増やす） */
 	async function loadMore(status: Status) {
 		if (loading !== null || pending || dragging || hidden(status) <= 0) return;
-		if (limitOf(status) >= BOARD_COLUMN_MAX) return;
+		if (!canLoadMore(status)) return;
 		loading = status;
 		// 「読み込み中」を先に出す（読み込む数を変えた更新は、取得が終わるまで画面に出ない）
 		await tick();
@@ -141,7 +149,7 @@
 		const [beforeId, afterId] = status === DONE_STATUS ? [below, above] : [above, below];
 		// 移した先の列は、落とした課題も含めて今見えている数を読み込む（増やさないと、取り直したときに一番下のカードが消える）
 		const nextLimits =
-			items.length > limitOf(status)
+			items.length > limitOf(status) && canRaiseLimit(limits, status)
 				? { ...limits, [status]: Math.min(BOARD_COLUMN_MAX, items.length) }
 				: limits;
 		try {
@@ -314,7 +322,7 @@
 							</li>
 						{/each}
 					</ul>
-					{#if hidden(status) > 0 && limitOf(status) < BOARD_COLUMN_MAX}
+					{#if hidden(status) > 0 && canLoadMore(status)}
 						<button
 							type="button"
 							class="more"

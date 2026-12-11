@@ -13,6 +13,7 @@ import {
 	type IssueImportResult
 } from '#lib/backlog-issues.ts';
 import { appliesTo, parseCustomValueCsv, type CustomValues } from '#lib/custom-fields.ts';
+import { PROJECT_STATUS_MAX, STATUS_MAX_MESSAGE } from '#lib/board-limits.ts';
 import { parseHours } from '#lib/hours.ts';
 import { INITIAL_STATUS, RESOLUTION_LABEL, type Resolution } from '#lib/labels.ts';
 import { authorize, type Role } from '../authz';
@@ -541,6 +542,13 @@ export async function buildImport(
 	}
 	const memberIds = new Set(members.map((m) => m.userId));
 
+	if (statuses.length + newStatuses.length > PROJECT_STATUS_MAX) {
+		throw new AppError(
+			'validation',
+			`${STATUS_MAX_MESSAGE}。この CSV で新しく作るステータス（${newStatuses.map((s) => s.name).join('、')}）を足すと${statuses.length + newStatuses.length}個になります。` +
+				'プロジェクトの設定でステータスの名前を Backlog の状態に合わせるか、ステータスを減らしてから読み込み直してください'
+		);
+	}
 	const done = statuses.find((s) => s.key === 'done');
 	const plan: IssueImportPlan = {
 		issues: prepared.length,

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readBacklogIssues, type BacklogIssueRow } from '#lib/backlog-issues.ts';
 import { decodeCsv } from '#lib/csv.ts';
+import { PROJECT_STATUS_MAX } from '#lib/board-limits.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
 import {
@@ -202,6 +203,22 @@ describe('issue-import: plan', () => {
 		await db.delete(issueStatus).where(eq(issueStatus.key, 'in_progress'));
 		const p = await plan([row({ status: '未対応' }), row({ status: '処理中' })]);
 		expect(p.created.statuses).toEqual(['処理中']);
+	});
+
+	it('新しく作るステータスを足すと PROJECT_STATUS_MAX 個を超える CSV は取り込めない', async () => {
+		// 既定の 4 個に足して、上限ちょうどまでは作れる
+		const names = (k: number) => Array.from({ length: k }, (_, i) => `状態${i + 1}`);
+		const fits = names(PROJECT_STATUS_MAX - 4);
+		const p = await plan(fits.map((status) => row({ status })));
+		expect(p.created.statuses).toEqual(fits);
+		await expect(
+			plan(names(PROJECT_STATUS_MAX - 3).map((status) => row({ status })))
+		).rejects.toMatchObject({
+			code: 'validation',
+			message: expect.stringContaining(
+				`ステータスは1つのプロジェクトに${PROJECT_STATUS_MAX}個までです`
+			)
+		});
 	});
 
 	it('行のエラーを理由付きで返す', async () => {

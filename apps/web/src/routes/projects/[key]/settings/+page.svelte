@@ -19,6 +19,7 @@
 		RotateCcw,
 		Tag
 	} from '@lucide/svelte';
+	import { PROJECT_STATUS_MAX, STATUS_MAX_MESSAGE } from '#lib/board-limits.ts';
 	import ColorPicker from '#lib/components/ColorPicker.svelte';
 	import ConfirmAction from '#lib/components/ConfirmAction.svelte';
 	import FormAlert from '#lib/components/FormAlert.svelte';
@@ -513,7 +514,9 @@
 				</li>
 			{/each}
 		</ul>
-		{#if writable}
+		{#if writable && data.statuses.length >= PROJECT_STATUS_MAX}
+			<p class="hint">{STATUS_MAX_MESSAGE}</p>
+		{:else if writable}
 			<form method="POST" action="?/addStatus" use:enhance class="grid gap-3">
 				<div class="grid items-end gap-3" style="grid-template-columns: minmax(0, 1fr) auto">
 					<div class="field">

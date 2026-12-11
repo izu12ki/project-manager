@@ -3,6 +3,7 @@ import { and, asc, eq, gte, max, ne, sql } from 'drizzle-orm';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
+import { PROJECT_STATUS_MAX, STATUS_MAX_MESSAGE } from '#lib/board-limits.ts';
 import { authorize } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
@@ -307,6 +308,7 @@ export async function createStatus(ctx: AppContext, key: string, input: unknown)
 		.select({ key: issueStatus.key, position: issueStatus.position })
 		.from(issueStatus)
 		.where(eq(issueStatus.projectId, p.id));
+	if (statuses.length >= PROJECT_STATUS_MAX) throw new AppError('validation', STATUS_MAX_MESSAGE);
 	const done = statuses.find((s) => s.key === DONE_STATUS);
 	const last = Math.max(-1, ...statuses.map((s) => s.position));
 	const position = done ? done.position : last + 1;

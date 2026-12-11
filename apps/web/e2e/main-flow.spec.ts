@@ -63,14 +63,31 @@ function latestResetToken(): string {
 	return String(row.identifier).slice('reset-password:'.length);
 }
 
-/** 遠い回線を真似て、一致した通信を ms だけ遅らせる。戻り値で元に戻す */
+/**
+ * 遠い回線を真似て、一致した通信を ms だけ遅らせる。戻り値で元に戻す。
+ * 待たせている途中で外すと、その通信は Playwright が先に通してしまい、後の continue が
+ * 「Route is already handled!」で落ちる。なので戻すときは、新しい通信は遅らせずに通し、
+ * 待たせている通信を通し終えてから外す
+ */
 async function slowDown(page: Page, url: string | RegExp, ms: number) {
+	let delaying = true;
+	const waiting = new Set<Promise<void>>();
 	const handler = async (route: Route) => {
-		await new Promise((f) => setTimeout(f, ms));
-		await route.continue();
+		if (!delaying) return route.continue();
+		const passed = new Promise((f) => setTimeout(f, ms)).then(() => route.continue());
+		waiting.add(passed);
+		try {
+			await passed;
+		} finally {
+			waiting.delete(passed);
+		}
 	};
 	await page.route(url, handler);
-	return () => page.unroute(url, handler);
+	return async () => {
+		delaying = false;
+		await Promise.allSettled([...waiting]);
+		await page.unroute(url, handler);
+	};
 }
 
 /**
@@ -131,7 +148,6 @@ async function expectProgressWhileIssueLoads(page: Page, open: () => Promise<voi
 			)
 		)
 		.toBe(true);
-	// 遅らせている通信が終わってから戻す（途中で戻すと、待っていた通信の continue が失敗する）
 	await expect(page.locator('.nav-progress')).toHaveCount(0);
 	await restore();
 }

@@ -63,14 +63,31 @@ function latestResetToken(): string {
 	return String(row.identifier).slice('reset-password:'.length);
 }
 
-/** 遠い回線を真似て、一致した通信を ms だけ遅らせる。戻り値で元に戻す */
+/**
+ * 遠い回線を真似て、一致した通信を ms だけ遅らせる。戻り値で元に戻す。
+ * 待たせている途中で外すと、その通信は Playwright が先に通してしまい、後の continue が
+ * 「Route is already handled!」で落ちる。なので戻すときは、新しい通信は遅らせずに通し、
+ * 待たせている通信を通し終えてから外す
+ */
 async function slowDown(page: Page, url: string | RegExp, ms: number) {
+	let delaying = true;
+	const waiting = new Set<Promise<void>>();
 	const handler = async (route: Route) => {
-		await new Promise((f) => setTimeout(f, ms));
-		await route.continue();
+		if (!delaying) return route.continue();
+		const passed = new Promise((f) => setTimeout(f, ms)).then(() => route.continue());
+		waiting.add(passed);
+		try {
+			await passed;
+		} finally {
+			waiting.delete(passed);
+		}
 	};
 	await page.route(url, handler);
-	return () => page.unroute(url, handler);
+	return async () => {
+		delaying = false;
+		await Promise.allSettled([...waiting]);
+		await page.unroute(url, handler);
+	};
 }
 
 /**
@@ -131,7 +148,6 @@ async function expectProgressWhileIssueLoads(page: Page, open: () => Promise<voi
 			)
 		)
 		.toBe(true);
-	// 遅らせている通信が終わってから戻す（途中で戻すと、待っていた通信の continue が失敗する）
 	await expect(page.locator('.nav-progress')).toHaveCount(0);
 	await restore();
 }
@@ -241,6 +257,8 @@ type HookDelivery = {
 const hookDeliveries: HookDelivery[] = [];
 let hookServer: Server;
 let hookUrl = '';
+/** 検証用 Worker（E2E_BASE_URL）からは、このマシンの受け口に届かない。そのときは届いたかを確かめない */
+const HOOK_REACHABLE = !process.env.E2E_BASE_URL;
 test.beforeAll(async () => {
 	hookServer = createServer((req, res) => {
 		let raw = '';
@@ -388,9 +406,11 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	);
 	await expect(hookRow).toHaveCount(1);
 	await hookRow.getByRole('button', { name: 'テスト送信' }).click();
-	await expect(hookRow.getByRole('status')).toHaveText('テスト送信: 成功（HTTP 200）');
-	expect(hookDeliveries.map((d) => d.headers['x-pm-event'])).toEqual(['ping']);
-	expect(hookDeliveries[0].headers['x-pm-signature-256']).toMatch(/^sha256=[0-9a-f]{64}$/);
+	if (HOOK_REACHABLE) {
+		await expect(hookRow.getByRole('status')).toHaveText('テスト送信: 成功（HTTP 200）');
+		expect(hookDeliveries.map((d) => d.headers['x-pm-event'])).toEqual(['ping']);
+		expect(hookDeliveries[0].headers['x-pm-signature-256']).toMatch(/^sha256=[0-9a-f]{64}$/);
+	} else await expect(hookRow.getByRole('status')).toContainText('テスト送信: ');
 	await logout(page);
 	// スクリプトなしで送られた（ブラウザで作る鍵が無い）ログインは、生のパスワードが正しくても受け付けない
 	const noKey = await page.request.post('/login', {
@@ -644,11 +664,14 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('button', { name: 'コメントする' }).click();
 	await expect(page.locator('.markdown .mention', { hasText: '@顧客 太郎' })).toBeVisible();
 	// コメントは Webhook で届く（送るのはレスポンスの後）
-	await expect
-		.poll(() =>
-			hookDeliveries.filter((d) => d.body.event === 'issue_commented').map((d) => d.body.issue?.key)
-		)
-		.toEqual(['ACME-1']);
+	if (HOOK_REACHABLE)
+		await expect
+			.poll(() =>
+				hookDeliveries
+					.filter((d) => d.body.event === 'issue_commented')
+					.map((d) => d.body.issue?.key)
+			)
+			.toEqual(['ACME-1']);
 	// 空で送ったときは投稿されていない（増えたのはこの 1 件だけ）
 	await expect(postedComments).toHaveCount(commentCount + 1);
 	// 投稿すると編集領域は空に戻る

@@ -277,8 +277,13 @@ export async function notify(
 					...n
 				}))
 			).map((part) => ctx.db.insert(notification).values(part));
-			const prune = pruneIssueNotifications(ctx.db, ctx.notificationRetentionDays, planned.length);
-			await ctx.db.batch([first, ...rest, ...(prune ? [prune] : [])]);
+			// まとめ通知は作らないが、このプロジェクトの古いまとめ通知も消す。まとめて操作をしなくなった
+			// プロジェクトに、最後の保持期間分のまとめ通知が残らないように（retention.ts）
+			const prunes = [
+				pruneIssueNotifications(ctx.db, ctx.notificationRetentionDays, planned.length),
+				pruneBulkNotifications(ctx.db, input.project.id, ctx.notificationRetentionDays, 0)
+			].filter((q) => q !== null);
+			await ctx.db.batch([first, ...rest, ...prunes]);
 		}
 		await sendExternal(ctx, input, facts, planned);
 	} catch (e) {

@@ -28,7 +28,13 @@ import {
 	type Status,
 	type StatusDef
 } from '#lib/labels.ts';
-import { BOARD_COLUMN_MAX, BOARD_PAGE_SIZE, type BoardLimits } from '#lib/board-limits.ts';
+import {
+	BOARD_COLUMN_MAX,
+	BOARD_PAGE_SIZE,
+	isDefaultStatus,
+	PROJECT_STATUS_MAX,
+	type BoardLimits
+} from '#lib/board-limits.ts';
 import { normalizeStatuses, type DueFilter, type ListFilters } from '#lib/issue-filters.ts';
 import { DEFAULT_ISSUE_SORT, type IssueSort } from '#lib/issue-sort.ts';
 import { cachedRead } from '../db/cached-read';
@@ -545,7 +551,7 @@ export async function listIssues(
 	return selectIssues(ctx.db, filterConds(p.key, byProjectId(p.id), filters), sortOrder(sort));
 }
 
-export { BOARD_COLUMN_MAX, BOARD_PAGE_SIZE, type BoardLimits };
+export { BOARD_COLUMN_MAX, BOARD_PAGE_SIZE, PROJECT_STATUS_MAX, type BoardLimits };
 
 /**
  * カンバン（remote query の getBoard）に要るもの。1 回の batch（D1 への 1 往復）で引く。
@@ -699,12 +705,18 @@ async function boardCardNamer(
 	};
 }
 
-/** 既定（BOARD_PAGE_SIZE）と違う列の上限を、ステータスの順に並べる（文の形を決めるので順を固定する） */
+/**
+ * 既定（BOARD_PAGE_SIZE）と違う列の上限を、ステータスの順に並べる（文の形を決めるので順を固定する）。
+ * 既定以外の列は、その順で PROJECT_STATUS_MAX 個まで（列ごとに文の変数が増えるので、D1 の 100 個に収める）。
+ * キーはステータスの定義と照らしていない（同じ batch で読むので、まだ手元にない）ので、存在しないキーもこの数に入る
+ */
 function customLimits(limits: BoardLimits): [Status, number][] {
+	let others = 0;
 	return Object.entries(limits)
 		.filter((e): e is [Status, number] => typeof e[1] === 'number' && e[1] !== BOARD_PAGE_SIZE)
 		.map(([s, n]): [Status, number] => [s, Math.min(BOARD_COLUMN_MAX, Math.max(1, Math.floor(n)))])
-		.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+		.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+		.filter(([s]) => isDefaultStatus(s) || ++others <= PROJECT_STATUS_MAX);
 }
 
 /** カードの行。名前は ID のまま（listBoard が付ける）。status は列に分けるため、position は並べ替えのため */

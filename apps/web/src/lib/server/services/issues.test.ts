@@ -18,6 +18,7 @@ import {
 import {
 	BOARD_COLUMN_MAX,
 	BOARD_PAGE_SIZE,
+	PROJECT_STATUS_MAX,
 	boardCardsQuery,
 	boardFilterConds,
 	createIssue,
@@ -437,6 +438,44 @@ describe('issues', () => {
 			expect(totals[added.key]).toBe(BOARD_PAGE_SIZE + 3);
 			const more = await listBoard(as(member), 'ACME', {}, { [added.key]: BOARD_PAGE_SIZE + 2 });
 			expect(more.columns[added.key].map((i) => i.number)).toEqual(range(1, BOARD_PAGE_SIZE + 2));
+		});
+
+		it('既定以外の列の limits は PROJECT_STATUS_MAX 個まで（キーの順）使い、超えた分は無視する', async () => {
+			await createStatus(as(admin), 'ACME', { name: '検証待ち', color: 'teal' });
+			const added = (await listBoard(as(member), 'ACME')).statuses.find(
+				(s) => s.name === '検証待ち'
+			)!;
+			await insertMany(range(1, BOARD_PAGE_SIZE + 3), added.key);
+			// 足したステータスのキー（uuidv7）より前に並ぶ、存在しないステータスのキー
+			const unknown = (n: number) =>
+				Object.fromEntries(range(1, n).map((i) => [`0000-${String(i).padStart(3, '0')}`, 50]));
+			const shown = async (limits: Record<string, number>) =>
+				(await listBoard(as(member), 'ACME', {}, limits)).columns[added.key].length;
+			const more = BOARD_PAGE_SIZE + 2;
+			expect(await shown({ ...unknown(PROJECT_STATUS_MAX - 1), [added.key]: more })).toBe(more);
+			expect(await shown({ ...unknown(PROJECT_STATUS_MAX), [added.key]: more })).toBe(
+				BOARD_PAGE_SIZE
+			);
+			// 既定のステータスの列は数えない
+			expect(
+				await shown({
+					...unknown(PROJECT_STATUS_MAX - 1),
+					todo: 50,
+					in_progress: 50,
+					in_review: 50,
+					done: 50,
+					[added.key]: more
+				})
+			).toBe(more);
+		});
+
+		it('マイルストーンで絞っても、limits のキーがいくつあっても文の変数は D1 の上限に収まる', async () => {
+			await createMilestone(as(admin), 'ACME', { name: 'v1' });
+			const [v1] = await listMilestones(as(admin), 'ACME');
+			const limits = Object.fromEntries(range(1, 40).map((i) => [`0000-${i}`, 50]));
+			await expect(
+				listBoard(as(member), 'ACME', { milestoneId: v1.id }, limits)
+			).resolves.toBeDefined();
 		});
 
 		it('削除した既定のステータスは列に出ない', async () => {

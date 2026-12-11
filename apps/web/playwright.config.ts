@@ -19,6 +19,6 @@ export default defineConfig({
 				url: 'http://localhost:4173/login',
 				timeout: 240_000,
 				reuseExistingServer: false,
-				env: { WRANGLER_SEND_METRICS: 'false' }
+				env: { CF_SEND_TELEMETRY: 'false' }
 			}
 });

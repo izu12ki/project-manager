@@ -105,7 +105,14 @@ const APP_HTML_SCRIPTS = inlineScriptHashes(
 	readFileSync(new URL('./src/app.html', import.meta.url), 'utf8')
 ) as `sha256-${string}`[];
 
-export default defineConfig({
+/**
+ * 手元の D1・R2 などの置き場所。vite dev は .cloudflare/state。E2E（--mode e2e）・計測（--mode perf）は
+ * モードごとに分け、開発用のデータに影響させない。cf d1 … --local にも同じ場所を --persist-to で渡す
+ */
+const localState = (mode: string) =>
+	mode === 'development' || mode === 'production' ? '.cloudflare/state' : `.cloudflare/${mode}-state`;
+
+export default defineConfig(({ mode }) => ({
 	plugins: [
 		lazyKitBuiltins(),
 		tailwindcss(),
@@ -116,7 +123,7 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter(),
+			adapter: adapter({ persistState: { path: localState(mode) } }),
 			// スクリプトは自サイトと、ハッシュで許したインラインのもの（SvelteKit の起動スクリプトと app.html のスクリプト）だけ
 			// 実行する。画面は静的な枠（index.html）で、SvelteKit がプリレンダーとして描くので nonce は使えない（ビルドが失敗する）。
 			// ハッシュ方式なら、SvelteKit は起動スクリプトのハッシュを入れた <meta> の CSP を枠に入れる
@@ -150,4 +157,4 @@ export default defineConfig({
 		isolate: false,
 		include: ['src/**/*.test.ts']
 	}
-});
+}));

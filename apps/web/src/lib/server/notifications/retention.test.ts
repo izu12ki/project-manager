@@ -174,6 +174,29 @@ describe('通知の保持期間', () => {
 		expect(await ids()).not.toContain(id);
 	});
 
+	it('課題ごとの通知を作ると、そのプロジェクトの古いまとめ通知（画面のまとめて操作の ID）も消す', async () => {
+		// まとめて操作をしなくなったプロジェクトに、最後の保持期間分のまとめ通知が残らない
+		await insertOldBulk('f-old', 31 * DAY);
+		await insertOldBulk('f-young', 29 * DAY);
+		await run();
+		const left = await ids();
+		expect(left).not.toContain('f-old');
+		expect(left).toContain('f-young');
+	});
+
+	it('課題ごとの通知では、古いまとめ通知を 1 回に 5 件まで消す', async () => {
+		for (let i = 0; i < 7; i++) await insertOldBulk(`f-old-${i}`, 31 * DAY + i * 1000);
+		await run();
+		expect((await ids()).filter((id) => id.startsWith('f-old-'))).toHaveLength(2);
+	});
+
+	it('課題ごとの通知を作っても、ほかのプロジェクトの古いまとめ通知は消さない', async () => {
+		const other = await seedProject(db, { key: 'OTHER', members: [member] });
+		await insertOldBulk('f-other', 31 * DAY, other.id);
+		await run();
+		expect(await ids()).toContain('f-other');
+	});
+
 	it('まとめ通知を作っても、ほかのプロジェクトの古いまとめ通知は消さない', async () => {
 		const other = await seedProject(db, { key: 'OTHER', members: [member] });
 		await insertOldBulk('bulk-other', 31 * DAY, other.id);
@@ -241,8 +264,10 @@ describe('通知の保持期間', () => {
 	it('NOTIFICATION_RETENTION_DAYS が 0 なら消さない', async () => {
 		base = createTestBase(db, { notificationRetentionDays: 0 });
 		const old = await insertOld(31 * DAY);
+		await insertOldBulk('f-old', 31 * DAY);
 		await run();
 		expect(await ids()).toContain(old);
+		expect(await ids()).toContain('f-old');
 	});
 
 	it('通知を作らないときは消さない', async () => {

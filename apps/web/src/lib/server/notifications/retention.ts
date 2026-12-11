@@ -23,7 +23,9 @@ import { notification } from '../db/schema';
  *   notification_project_idx (project_id, created_at) の範囲 `project_id = ? and created_at < ?` で引く。
  *   範囲の中は消す行だけなので、読むのはほぼ消す行数で、残るまとめ通知の数によらない（プロジェクトで絞らずに
  *   created_at で引くと、古い行が上限より少ないたびに、全プロジェクトの残るまとめ通知をすべて読む）。
- *   ほかのプロジェクトの古いまとめ通知は、そのプロジェクトの次のまとめ通知（か、ID が uuidv7 なら上の範囲）で消える。
+ *   課題ごとの通知を作るときも、その課題のプロジェクトの分をこの範囲で消す（written は 0 で、最大 PRUNE_PER_WRITE 件）。
+ *   ほかのプロジェクトの古いまとめ通知は、そのプロジェクトの次の通知（課題ごと・まとめ。ID が uuidv7 なら上の範囲でも）で消える。
+ *   まとめて操作をしなくなったプロジェクトでも、課題ごとの通知があれば消えていく。
  */
 export const PRUNE_PER_WRITE = 5;
 

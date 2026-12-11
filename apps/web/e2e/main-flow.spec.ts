@@ -2058,6 +2058,8 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('button', { name: '選択中の課題を編集' }).click();
 	const bulkDialog = page.getByRole('dialog', { name: '30 件の課題を編集' });
 	await bulkDialog.getByLabel('ステータス').selectOption({ label: '完了' });
+	// 完了理由を外す選択肢は、課題の画面と同じ「未設定」
+	await expect(bulkDialog.getByLabel('完了理由').locator('option').nth(1)).toHaveText('未設定');
 	await bulkDialog.getByLabel('完了理由').selectOption({ label: '対応済み' });
 	await bulkDialog.getByLabel('コメント').fill('まとめて完了にしました');
 	await bulkDialog.getByRole('button', { name: '変更する' }).click();

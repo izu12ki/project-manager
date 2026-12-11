@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -105,49 +105,66 @@ const APP_HTML_SCRIPTS = inlineScriptHashes(
 	readFileSync(new URL('./src/app.html', import.meta.url), 'utf8')
 ) as `sha256-${string}`[];
 
-export default defineConfig({
-	plugins: [
-		lazyKitBuiltins(),
-		tailwindcss(),
-		sveltekit({
-			experimental: { remoteFunctions: true },
-			compilerOptions: {
-				experimental: { async: true },
-				runes: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
-			},
-			adapter: adapter(),
-			// スクリプトは自サイトと、ハッシュで許したインラインのもの（SvelteKit の起動スクリプトと app.html のスクリプト）だけ
-			// 実行する。画面は静的な枠（index.html）で、SvelteKit がプリレンダーとして描くので nonce は使えない（ビルドが失敗する）。
-			// ハッシュ方式なら、SvelteKit は起動スクリプトのハッシュを入れた <meta> の CSP を枠に入れる
-			csp: {
-				mode: 'hash',
-				directives: {
-					'default-src': ['self'],
-					'script-src': ['self', ...APP_HTML_SCRIPTS],
-					// style 属性（style: ディレクティブ・エディタ・ドラッグ）が多く、nonce やハッシュでは許せないので inline を許す
-					'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
-					'font-src': ['self', 'https://fonts.gstatic.com'],
-					// Markdown には外部の画像も書ける。blob: は絵文字登録のプレビュー
-					'img-src': ['self', 'data:', 'blob:', 'https:'],
-					'object-src': ['none'],
-					'base-uri': ['self'],
-					'form-action': ['self'],
-					// ほかのサイトのフレームには埋め込ませない（クリックジャッキング対策）。<meta> の CSP では効かないので、
-					// SvelteKit は枠の <meta> からは外す。静的な枠には _headers で付ける。ここに残すのは、Worker が描く画面
-					// （Sec-Fetch-Mode を送らないブラウザで直接開いたときなど、静的な配信が枠を返さず Worker に届いたもの）の
-					// CSP のヘッダーに付けるため
-					'frame-ancestors': ['none']
-				}
-			}
-		})
-	],
-	test: {
-		expect: { requireAssertions: true },
-		environment: 'node',
-		// 実行時間の大半がファイルごとのモジュール再 import だったので、ファイル間でモジュールを共有する。
-		// テストはモジュールレベルの状態に依存しないこと。vi.mock は後のファイルに残るので ESLint で禁止している
-		isolate: false,
-		include: ['src/**/*.test.ts']
+/**
+ * ローカルの D1・R2 などの置き場所。vite dev は .cloudflare/state。E2E（--mode e2e）・計測（--mode perf）は
+ * モードごとに分け、開発用のデータに影響させない。cf d1 … --local にも同じ場所を --persist-to で渡す
+ */
+const localState = (mode: string) =>
+	mode === 'development' || mode === 'production'
+		? '.cloudflare/state'
+		: `.cloudflare/${mode}-state`;
+
+export default defineConfig(({ mode, command, isPreview }) => {
+	// adapter-cloudflare 10.0.0 の vite dev は、.dev.vars をプロジェクトではなく .svelte-kit/cloudflare/ から探すので読めない
+	// （sveltejs/kit#17901 で直る見込み）。そこに無ければ環境変数から読むので、ここで環境変数に入れておく。
+	// vite preview（E2E・計測）は Cloudflare の Vite プラグインが .dev.vars（.dev.vars.<mode>）を正しく読む
+	if (command === 'serve' && !isPreview && mode === 'development' && existsSync('.dev.vars')) {
+		process.loadEnvFile('.dev.vars');
 	}
+	return {
+		plugins: [
+			lazyKitBuiltins(),
+			tailwindcss(),
+			sveltekit({
+				experimental: { remoteFunctions: true },
+				compilerOptions: {
+					experimental: { async: true },
+					runes: ({ filename }) =>
+						filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+				},
+				adapter: adapter({ persistState: { path: localState(mode) } }),
+				// スクリプトは自サイトと、ハッシュで許したインラインのもの（SvelteKit の起動スクリプトと app.html のスクリプト）だけ
+				// 実行する。画面は静的な枠（index.html）で、SvelteKit がプリレンダーとして描くので nonce は使えない（ビルドが失敗する）。
+				// ハッシュ方式なら、SvelteKit は起動スクリプトのハッシュを入れた <meta> の CSP を枠に入れる
+				csp: {
+					mode: 'hash',
+					directives: {
+						'default-src': ['self'],
+						'script-src': ['self', ...APP_HTML_SCRIPTS],
+						// style 属性（style: ディレクティブ・エディタ・ドラッグ）が多く、nonce やハッシュでは許せないので inline を許す
+						'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
+						'font-src': ['self', 'https://fonts.gstatic.com'],
+						// Markdown には外部の画像も書ける。blob: は絵文字登録のプレビュー
+						'img-src': ['self', 'data:', 'blob:', 'https:'],
+						'object-src': ['none'],
+						'base-uri': ['self'],
+						'form-action': ['self'],
+						// ほかのサイトのフレームには埋め込ませない（クリックジャッキング対策）。<meta> の CSP では効かないので、
+						// SvelteKit は枠の <meta> からは外す。静的な枠には _headers で付ける。ここに残すのは、Worker が描く画面
+						// （Sec-Fetch-Mode を送らないブラウザで直接開いたときなど、静的な配信が枠を返さず Worker に届いたもの）の
+						// CSP のヘッダーに付けるため
+						'frame-ancestors': ['none']
+					}
+				}
+			})
+		],
+		test: {
+			expect: { requireAssertions: true },
+			environment: 'node',
+			// 実行時間の大半がファイルごとのモジュール再 import だったので、ファイル間でモジュールを共有する。
+			// テストはモジュールレベルの状態に依存しないこと。vi.mock は後のファイルに残るので ESLint で禁止している
+			isolate: false,
+			include: ['src/**/*.test.ts']
+		}
+	};
 });

@@ -14,13 +14,15 @@ pnpm db:migrate:local            # ローカルの D1 にテーブルを作る
 pnpm dev                         # http://localhost:5173
 ```
 
-`mise install` は Node.js と pnpm を入れます。最初に一度実行してください。DB はローカルの D1（wrangler が `.wrangler/state` に作る SQLite）なので、別のサーバーを起動する必要はありません。
+`mise install` は Node.js と pnpm を入れます。最初に一度実行してください。DB はローカルの D1（Cloudflare の Vite プラグインが `apps/web/.cloudflare/state` に作る SQLite）なので、別のサーバーを起動する必要はありません。
+
+`pnpm dev` の起動時に、`.dev.vars` に書いていない任意の変数（`MAIL_API_KEY` など）について `Missing required secrets` の警告が出ます。使わない機能の変数なので、無視してかまいません。
 
 ## テスト
 
 ```bash
 pnpm test:unit --run   # services の単体テスト（インメモリ DB。D1 の制約を再現する）
-pnpm test:e2e          # Playwright（空のローカル D1 と wrangler dev を自動で用意）
+pnpm test:e2e          # Playwright（空のローカル D1 と vite preview を自動で用意）
 pnpm lint && pnpm check
 ```
 
@@ -35,7 +37,7 @@ D1 にはトランザクションが使えない、1 つのクエリのバイン
 
 ## CPU 時間を測る
 
-Workers の無料プランは 1 リクエストの CPU 時間が 10ms までです。画面や services を変えたら、ローカルの wrangler dev でリクエストごとの CPU 時間と D1 の往復回数を測れます。
+Workers の無料プランは 1 リクエストの CPU 時間が 10ms までです。画面や services を変えたら、ビルドしたアプリをローカルの vite preview（本番と同じ workerd で動く）で動かし、リクエストごとの CPU 時間と D1 の往復回数を測れます。
 
 画面の HTML は静的な枠で、Worker には届きません。画面を開いたときに Worker に届くのは、画面のデータ（`<画面のパス>/__data.json`）と画面の関数（`/_app/remote/…`）のリクエストです（`cpu-profile.ts` に画面のパスをそのまま渡すと、Worker がデータの入っていない枠を返す処理を測ることになります）。測る URL は、ブラウザの開発者ツールのネットワークの一覧から、クエリ文字列ごと写します（`__data.json` の `x-sveltekit-invalidated` は、読み込むレイアウトとページを表し、直接開いたときとアプリ内の移動で変わります）。
 

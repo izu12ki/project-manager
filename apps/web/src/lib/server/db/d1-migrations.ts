@@ -1,5 +1,5 @@
 // drizzle-kit（v1）のマイグレーション（drizzle/<名前>/migration.sql）を、
-// wrangler d1 migrations apply が読める形に変換する。scripts/d1-migrations.ts から使う。
+// cf d1 migrations apply が読める形に変換する。scripts/d1-migrations.ts から使う。
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 

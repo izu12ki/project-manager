@@ -23,7 +23,7 @@ const PNG = Buffer.from(
 );
 
 const PW = 'password-1234';
-// 接続先。既定は scripts/e2e-server.sh が起動する手元の wrangler dev。
+// 接続先。既定は scripts/e2e-server.sh が起動する手元の vite preview。
 // E2E_BASE_URL で別の環境（scripts/free-plan-check.sh の検証用 Worker）に向けられる
 const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:4173';
 const ORIGIN = new URL(BASE_URL).origin;
@@ -44,17 +44,15 @@ async function login(page: Page, email: string, password = PW) {
 }
 
 /**
- * E2E のサーバーが使う D1 で SQL を流し、結果の行を返す。既定は手元の D1（scripts/e2e-server.sh の --persist-to）。
- * E2E_D1_ARGS で wrangler d1 execute に渡す引数を変えられる（検証用 Worker の D1 なら --remote --config …）
+ * E2E のサーバーが使う D1 で SQL を流し、結果の行を返す。既定は手元の D1（scripts/e2e-server.sh の .cloudflare/e2e-state）。
+ * E2E_D1_ARGS で scripts/d1.ts に渡す引数を変えられる（検証用 Worker の D1 なら --remote --mode free-check）
  */
-const D1_ARGS = (process.env.E2E_D1_ARGS ?? '--local --persist-to .wrangler/e2e-state').split(' ');
+const D1_ARGS = (process.env.E2E_D1_ARGS ?? '--local --persist-to .cloudflare/e2e-state').split(
+	' '
+);
 function d1Local(sql: string): Record<string, unknown>[] {
-	const out = execFileSync(
-		'pnpm',
-		[...['exec', 'wrangler', 'd1', 'execute', 'DB', ...D1_ARGS], ...['--json', '--command', sql]],
-		{ encoding: 'utf8', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } }
-	);
-	return JSON.parse(out)[0].results;
+	const out = execFileSync('node', ['scripts/d1.ts', 'sql', ...D1_ARGS, sql], { encoding: 'utf8' });
+	return JSON.parse(out);
 }
 
 /** いちばん新しいパスワード再設定のトークン。E2E のメールは送らずログに出すだけなので、D1 から読む */
@@ -235,7 +233,7 @@ async function expectIssueQueriesInParallel(page: Page, open: () => Promise<void
 	expect(events.slice(0, firstResponse).sort()).toEqual(ISSUE_QUERIES.map((q) => `request ${q}`));
 }
 
-/** Webhook の受け口。受けたものを積んで 200 を返す（wrangler dev の Worker から 127.0.0.1 へ届く） */
+/** Webhook の受け口。受けたものを積んで 200 を返す（vite preview の Worker から 127.0.0.1 へ届く） */
 type HookDelivery = {
 	headers: Record<string, string | string[] | undefined>;
 	body: { event: string; issue?: { key: string } };

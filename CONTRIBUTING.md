@@ -16,7 +16,7 @@
 
 ## 開発環境
 
-[mise](https://mise.jdx.dev/) で Node.js と pnpm をそろえます。DB はローカルの D1（wrangler が `.wrangler/state` に作る SQLite）なので、別のサーバーを起動する必要はありません。
+[mise](https://mise.jdx.dev/) で Node.js と pnpm をそろえます。DB はローカルの D1（Cloudflare の Vite プラグインが `apps/web/.cloudflare/state` に作る SQLite）なので、別のサーバーを起動する必要はありません。
 
 ```bash
 mise install
@@ -47,7 +47,7 @@ pnpm db:generate --name <変更内容>
 pnpm db:migrate:local
 ```
 
-`pnpm db:migrate:local`（本番は `pnpm db:migrate:remote`）は、`drizzle/` のマイグレーションを `wrangler d1 migrations apply` が読める形に変換して（`pnpm db:sync`、出力先は gitignore 済みの `.d1-migrations/`）から適用します。
+`pnpm db:migrate:local`（本番は `pnpm db:migrate:remote`）は、`drizzle/` のマイグレーションを `cf d1 migrations apply` が読める形に変換して（`pnpm db:sync`、出力先は gitignore 済みの `.d1-migrations/`）から適用します。
 
 セルフホストしている利用者は、更新のたびにマイグレーションを自分で実行します。既存のデータが壊れないか、新しい列の既定値は適切かを確かめてください。
 

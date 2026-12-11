@@ -5,6 +5,7 @@ node_modules
 .vercel
 .netlify
 .wrangler
+.cloudflare
 /.svelte-kit
 /build
 
@@ -25,12 +26,14 @@ vite.config.ts.timestamp-*
 test-results
 worker-configuration.d.ts
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
 local.db*
 e2e.db*
 .e2e.vars
 .perf.vars
 
-# wrangler d1 migrations apply 用に drizzle/ から生成する（pnpm db:sync）
+# cf d1 migrations apply 用に drizzle/ から生成する（pnpm db:sync）
 /.d1-migrations
 
 # @rolldown/perf-kit が作る（npx perf-kit worker-config・worker-scan など）

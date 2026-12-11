@@ -3,7 +3,7 @@ title: 環境変数
 description: Worker に設定するシークレットと環境変数の一覧
 ---
 
-本番では `wrangler secret put` で、ローカルでは `apps/web/.dev.vars` で設定します。シークレットでない値（`NOTIFICATION_RETENTION_DAYS` など）は `apps/web/wrangler.jsonc` の `vars` でも設定できます。DB（D1）と添付ファイルの保存先（R2）は環境変数ではなく、`apps/web/wrangler.jsonc` のバインディングで結び付けます。
+本番では `pnpm exec cf workers secrets update <名前> --worker tact --type secret_text` で、ローカルでは `apps/web/.dev.vars` で設定します。シークレットでない値（`NOTIFICATION_RETENTION_DAYS` など）は `apps/web/cloudflare.config.ts` の `env` に `bindings.text()` で書いても設定できます。DB（D1）と添付ファイルの保存先（R2）は環境変数ではなく、`apps/web/cloudflare.config.ts` のバインディングで結び付けます。
 
 | 名前 | 必須 | 説明 |
 |---|---|---|

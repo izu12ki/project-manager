@@ -11,7 +11,7 @@ const EnvSchema = v.object({
 	MAIL_API_KEY: v.optional(v.string()),
 	SLACK_BOT_TOKEN: v.optional(v.string()),
 	MAIL_FROM: v.optional(v.string()),
-	// 作ってから何日より前の通知を消すか。0 は消さない。wrangler.jsonc の vars では数値でも書ける
+	// 作ってから何日より前の通知を消すか。0 は消さない。cloudflare.config.ts の bindings.json() では数値でも書ける
 	NOTIFICATION_RETENTION_DAYS: v.optional(
 		v.union([
 			v.pipe(

@@ -32,12 +32,12 @@ jobs:
       - run: pnpm --filter web exec playwright install --only-shell chromium
       - run: pnpm test:e2e
         env:
-          WRANGLER_SEND_METRICS: 'false'
-      # E2E は wrangler dev しか使わないので、wrangler deploy が設定を読んで Worker を組み立てられるかも確かめる。
-      # E2E がビルドした成果物をそのまま使う。--dry-run はアップロードせず、認証も要らない
-      - run: pnpm --filter web exec wrangler deploy --dry-run
+          CF_SEND_TELEMETRY: 'false'
+      # E2E は手元用のモード（e2e）でビルドするので、本番の設定（production）で cf deploy が Worker を組み立てられるかも確かめる。
+      # --dry-run はビルドして検証するだけで、アップロードせず、認証も要らない
+      - run: pnpm --filter web exec cf deploy --dry-run
         env:
-          WRANGLER_SEND_METRICS: 'false'
+          CF_SEND_TELEMETRY: 'false'
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

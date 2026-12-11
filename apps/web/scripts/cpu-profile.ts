@@ -1,4 +1,4 @@
-// ローカルの wrangler dev（pnpm perf:server）で、リクエストごとの CPU 時間と D1 の往復回数を測る。
+// ローカルの vite preview（pnpm perf:server）で、リクエストごとの CPU 時間と D1 の往復回数を測る。
 //
 //   node scripts/cpu-profile.ts '/projects/ACME/__data.json?x-sveltekit-invalidated=111' '/_app/remote/<id>/getIssueDetail?payload=…'
 //   node scripts/cpu-profile.ts --email admin@example.com --password '...' --self LOGIN '/admin/users/__data.json?x-sveltekit-invalidated=111'
@@ -16,12 +16,12 @@
 // --self / --incl で関数ごとの上位、--save <prefix> で .cpuprofile（Chrome DevTools の Performance で開ける）を書く。
 //
 // - CPU 時間は workerd の V8 インスペクタで取ったサンプルのうち、idle 以外の時間の合計を回数で割ったもの。
-//   wrangler の 9230 番（プロキシ）は CDP の応答を返さないので、workerd 自身のインスペクタに繋ぐ（自動で探す。--inspector で指定も可）。
+//   インスペクタのプロキシは CDP の応答を返さないので、workerd 自身のインスペクタに繋ぐ（自動で探す。--inspector で指定も可）。
 // - 応答は圧縮させない（accept-encoding: identity）。ローカルの workerd は gzip の圧縮を Worker の CPU 時間に含めるが、
 //   本番ではエッジで圧縮されて CPU 時間に入らないため（2026-11 の計測: 課題一覧がローカルで 10.6ms → 7.9ms、本番は差なし）。
 // - 本番の中央値はローカルの 0.5〜1.4 倍（CPU 時間の長いリクエストは 1〜1.4 倍。2026-11-28、同じデータで比較）。本番はばらつきが大きく、
 //   1 割ほどは中央値の 1.5〜2 倍になる。無料プランの 10ms に余裕を持たせるならローカルで 5ms 以下が目安。
-// - D1 の往復は wrangler dev の Local Explorer が記録するトレース（d1_* の span）を、route ごとに 1 回だけ実行して数える。
+// - D1 の往復は Local Explorer が記録するトレース（d1_* の span）を、route ごとに 1 回だけ実行して数える。
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -75,7 +75,7 @@ async function login(): Promise<string> {
 
 /**
  * workerd のユーザー Worker のインスペクタを探す。--inspector-addr 付きで起動された workerd が開いているポートのうち、
- * /json に core:user が出るもの（wrangler のプロキシも同じ一覧を返すが、そちらの workerd には --inspector-addr が無い）
+ * /json に core:user が出るもの（インスペクタのプロキシも同じ一覧を返すが、そちらの workerd には --inspector-addr が無い）
  */
 async function findInspector(): Promise<string> {
 	if (opts.inspector) return opts.inspector;
@@ -134,7 +134,7 @@ async function connect(inspector: string, timeoutMs: number) {
 		pending.get(d.id)?.(d.result);
 		pending.delete(d.id);
 	};
-	// wrangler dev が Worker を読み込み直している最中は応答が来ないことがあるので、待ち続けずに失敗させる
+	// サーバーが Worker を読み込み直している最中は応答が来ないことがあるので、待ち続けずに失敗させる
 	const send = <T>(method: string, params: object = {}) =>
 		new Promise<T>((resolve, reject) => {
 			const timer = setTimeout(
@@ -208,7 +208,7 @@ async function countRoundTrips(request: () => Promise<number>): Promise<number> 
 
 const cookie = await login();
 /**
- * wrangler dev の起動・読み込み直しの直後は、最初の接続に応答が来ないことがある。
+ * サーバーの起動・読み込み直しの直後は、最初の接続に応答が来ないことがある。
  * 応答が来なければ繋ぎ直す（2 回目以降は応答する）
  */
 async function connectProfiler() {

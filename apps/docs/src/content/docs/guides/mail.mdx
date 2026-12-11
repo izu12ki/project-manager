@@ -28,18 +28,18 @@ Workers の無料プランでも、利用者が数人で、全員のメールア
 <Steps>
 
 1. 送信元に使うドメインを Cloudflare に追加していなければ、追加して DNS を Cloudflare に移す
-2. ダッシュボードの「Compute → Email Service → Email Sending」で「Onboard Domain」を選び、ドメインを選ぶ（`pnpm exec wrangler email sending enable example.com` でもよい）。SPF・DKIM・DMARC のレコードは自動で追加される
+2. ダッシュボードの「Compute → Email Service → Email Sending」で「Onboard Domain」を選び、ドメインを選ぶ。SPF・DKIM・DMARC のレコードは自動で追加される
 3. シークレットを登録する（登録した時点で反映されるので、デプロイし直す必要はありません）
 
    ```bash
    cd apps/web
-   pnpm exec wrangler secret put MAIL_FROM       # 例: Tact <noreply@example.com>（手順 2 のドメインのアドレス）
-   pnpm exec wrangler secret put MAIL_PROVIDER   # cloudflare（必ず最後に登録する）
+   pnpm exec cf workers secrets update MAIL_FROM --worker tact --type secret_text       # 例: Tact <noreply@example.com>（手順 2 のドメインのアドレス）
+   pnpm exec cf workers secrets update MAIL_PROVIDER --worker tact --type secret_text   # cloudflare（必ず最後に登録する）
    ```
 
 </Steps>
 
-`MAIL_API_KEY` は要りません。送信には Worker のバインディング（`apps/web/wrangler.jsonc` の `send_email`）を使います。
+`MAIL_API_KEY` は要りません。送信には Worker のバインディング（`apps/web/cloudflare.config.ts` の `EMAIL`）を使います。
 
 ### 無料プランで使う場合
 
@@ -47,7 +47,7 @@ Workers の無料プランでは、Cloudflare アカウントの「Destination a
 
 <Steps>
 
-1. ダッシュボードの「Compute → Email Service → Email Routing → Destination addresses」でアドレスを登録する（`pnpm exec wrangler email routing addresses create someone@example.com` でもよい）
+1. ダッシュボードの「Compute → Email Service → Email Routing → Destination addresses」でアドレスを登録する（`pnpm exec cf email-routing addresses create --email someone@example.com` でもよい）
 2. Cloudflare から届く確認メールで、本人に「Verify email address」を押してもらう
 
 </Steps>
@@ -72,9 +72,9 @@ Workers の無料プランでは、Cloudflare アカウントの「Destination a
 
    ```bash
    cd apps/web
-   pnpm exec wrangler secret put MAIL_API_KEY
-   pnpm exec wrangler secret put MAIL_FROM       # 例: Tact <noreply@example.com>
-   pnpm exec wrangler secret put MAIL_PROVIDER   # smtp2go または resend（必ず最後に登録する）
+   pnpm exec cf workers secrets update MAIL_API_KEY --worker tact --type secret_text
+   pnpm exec cf workers secrets update MAIL_FROM --worker tact --type secret_text       # 例: Tact <noreply@example.com>
+   pnpm exec cf workers secrets update MAIL_PROVIDER --worker tact --type secret_text   # smtp2go または resend（必ず最後に登録する）
    ```
 
 </Steps>
@@ -93,11 +93,11 @@ Workers の無料プランでは、Cloudflare アカウントの「Destination a
 
 ## メール送信を設定しない場合
 
-`MAIL_PROVIDER=console`（既定）のままでは、招待・パスワードリセット・通知のメールは実際には送信されず、Workers のログに出力されるだけです（`apps/web` で `pnpm exec wrangler tail`）。招待は画面に表示されるリンクを直接渡せますが、パスワードリセットのリンクはログから取り出す必要があります。
+`MAIL_PROVIDER=console`（既定）のままでは、招待・パスワードリセット・通知のメールは実際には送信されず、Workers のログに出力されるだけです（`apps/web` で `pnpm exec cf observability tail --worker tact`）。招待は画面に表示されるリンクを直接渡せますが、パスワードリセットのリンクはログから取り出す必要があります。
 
 ## メールが届かないとき
 
-- 送信に失敗してもアプリの操作自体は成功します。招待のメールを送れなかったときは、招待の画面に出ます。失敗は Workers のログ（ダッシュボードの Observability、または `pnpm exec wrangler tail`）にも `invitation mail failed`（パスワードリセットは `reset password mail failed`、通知は `[mail] notification`）として出ます。
+- 送信に失敗してもアプリの操作自体は成功します。招待のメールを送れなかったときは、招待の画面に出ます。失敗は Workers のログ（ダッシュボードの Observability、または `pnpm exec cf observability tail --worker tact`）にも `invitation mail failed`（パスワードリセットは `reset password mail failed`、通知は `[mail] notification`）として出ます。
 - Cloudflare Email Sending を Workers の無料プランで使っている場合、Cloudflare アカウントで確認していないアドレスには届きません（[無料プランで使う場合](#無料プランで使う場合)）。
 - Cloudflare Email Sending では、ダッシュボードの「Email Sending」のログでも送信結果を確認できます。
 - `example.com` などの予約ドメイン（RFC 2606・6761）宛てのメールは送りません。ログに `[mail] skipped` と出ます。デモやテスト用の架空のユーザーに送って、バウンスで送信元の評価を下げないためです。

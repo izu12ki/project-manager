@@ -13,7 +13,7 @@ import { AppError } from '../errors';
 import { parse } from '../validation';
 import { defaultFieldInserts } from './issue-fields';
 import { byProjectId, type ProjectCond } from './project-access';
-import { teamPathExists } from './teams';
+import { teamPathExists } from './team-path';
 
 export type ProjectRow = typeof project.$inferSelect;
 
@@ -202,7 +202,13 @@ export async function setProjectArchived(
 /** プロジェクトの参加者（名前順）。batch にも入れられる */
 export function membersQuery(db: DB, of: ProjectCond) {
 	return db
-		.select({ id: user.id, name: user.name, email: user.email, role: user.role })
+		.select({
+			id: user.id,
+			name: user.name,
+			email: user.email,
+			role: user.role,
+			direct: projectMember.direct
+		})
 		.from(projectMember)
 		.innerJoin(user, eq(user.id, projectMember.userId))
 		.where(of(projectMember.projectId))

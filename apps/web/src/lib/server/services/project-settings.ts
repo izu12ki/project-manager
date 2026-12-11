@@ -1,9 +1,9 @@
 // プロジェクトの設定画面（管理者だけ）に要る行を 1 回の batch（D1 への 1 往復）で引く。方式は project-access.ts の先頭を参照
-import { and, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { authorize } from '../authz';
 import type { AppContext } from '../context';
 import { inList } from '../db/limits';
-import { invitation, invitationProject } from '../db/schema';
+import { invitation, invitationProject, projectTeam, team, teamMember } from '../db/schema';
 import {
 	invitationProjectsQuery,
 	pendingInvitationsQuery,
@@ -46,7 +46,10 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		categories,
 		milestones,
 		customFields,
-		webhooks
+		webhooks,
+		projectTeams,
+		memberTeams,
+		allTeams
 	] = await ctx.readBatch([
 		projectAccessRead(ctx, key),
 		membersQuery(db, of),
@@ -58,7 +61,24 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		cachedByKey(categoriesQuery)(db, key),
 		cachedByKey(milestonesQuery)(db, key),
 		cachedByKey(customFieldsQuery)(db, key),
-		webhooksQuery(db, of)
+		webhooksQuery(db, of),
+		// このプロジェクトに入っているチームと人数、そのメンバーの組、選べるチームの全部
+		db
+			.select({
+				id: team.id,
+				name: team.name,
+				memberCount: sql<number>`(select count(*) from ${teamMember} where ${teamMember.teamId} = ${team.id})`
+			})
+			.from(projectTeam)
+			.innerJoin(team, eq(team.id, projectTeam.teamId))
+			.where(of(projectTeam.projectId))
+			.orderBy(asc(team.name)),
+		db
+			.select({ userId: teamMember.userId, teamId: teamMember.teamId })
+			.from(projectTeam)
+			.innerJoin(teamMember, eq(teamMember.teamId, projectTeam.teamId))
+			.where(of(projectTeam.projectId)),
+		db.select({ id: team.id, name: team.name }).from(team).orderBy(asc(team.name))
 	]);
 	return {
 		project: checkProjectAccess(ctx, access),
@@ -69,6 +89,9 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		categories,
 		milestones,
 		customFields: customFields.map(toCustomFieldDef),
-		webhooks
+		webhooks,
+		projectTeams,
+		memberTeams,
+		allTeams
 	};
 }

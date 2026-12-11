@@ -12,6 +12,8 @@ import {
 	addTeamMember,
 	createTeam,
 	deleteTeam,
+	getTeamDetail,
+	getTeamList,
 	removeProjectTeam,
 	removeTeamMember,
 	renameTeam
@@ -234,6 +236,7 @@ describe('teams', () => {
 			});
 		}
 		expect(await db.select().from(teamMember)).toEqual([]);
+		await expectConsistent();
 	});
 
 	it('120 のプロジェクトに入っているチームでも足し引きできる', async () => {
@@ -285,6 +288,7 @@ describe('teams', () => {
 			code: 'not_found',
 			message: 'チームが見つかりません'
 		});
+		await expectConsistent();
 	});
 
 	it('管理者以外は操作できない', async () => {
@@ -305,6 +309,7 @@ describe('teams', () => {
 		expect(await db.select().from(team)).toHaveLength(1);
 		expect(await db.select().from(teamMember)).toHaveLength(1);
 		expect(await db.select().from(projectTeam)).toEqual([]);
+		await expectConsistent();
 	});
 
 	it('操作を混ぜても参加の行がずれない', async () => {
@@ -338,5 +343,79 @@ describe('teams', () => {
 		await expect(addProjectTeam(as(admin), 'P1', t1)).rejects.toMatchObject(notFound);
 		await expect(removeProjectTeam(as(admin), 'P1', t1)).rejects.toMatchObject(notFound);
 		await expectConsistent();
+	});
+
+	it('getTeamDetail の leaves は、個人で追加した人・別のチームでもいる人・管理者では空', async () => {
+		await seedProject(db, { key: 'P1', name: 'Bravo' });
+		await seedProject(db, { key: 'P2', name: 'Alpha' });
+		const t = await newTeam('開発', [u1, u2, u3, admin]);
+		const other = await newTeam('別', [u3]);
+		await addProjectTeam(as(admin), 'P1', t);
+		await addProjectTeam(as(admin), 'P2', t);
+		await addProjectTeam(as(admin), 'P1', other);
+		await addMember(as(admin), 'P2', u2.id); // u2 は P2 に個人でも
+		const detail = await getTeamDetail(as(admin), t);
+		expect(detail.team).toEqual({ id: t, name: '開発' });
+		expect(detail.members.map((m) => [m.name, m.leaves.map((l) => l.key)])).toEqual([
+			['admin', []],
+			['u1', ['P2', 'P1']], // プロジェクト名順（Alpha, Bravo）
+			['u2', ['P1']], // P2 には個人で入っている
+			['u3', ['P2']] // P1 には別のチームでもいる
+		]);
+		expect(detail.members[1].leaves).toEqual([
+			{ key: 'P2', name: 'Alpha' },
+			{ key: 'P1', name: 'Bravo' }
+		]);
+		expect(detail.members[1]).toMatchObject({ role: 'member', disabled: false });
+		expect(detail.projects).toEqual([
+			{ key: 'P2', name: 'Alpha', archived: false },
+			{ key: 'P1', name: 'Bravo', archived: false }
+		]);
+	});
+
+	it('getTeamDetail の candidates は、無効化されていない、チームにいない人', async () => {
+		const t = await newTeam('開発', [u1]);
+		await disableUser(as(admin), u3.id);
+		const detail = await getTeamDetail(as(admin), t);
+		expect(detail.candidates.map((c) => c.name)).toEqual(['admin', 'u2']);
+		await disableUser(as(admin), u1.id);
+		expect((await getTeamDetail(as(admin), t)).members[0]).toMatchObject({ disabled: true });
+		await expect(getTeamDetail(as(admin), uuidv7())).rejects.toMatchObject({ code: 'not_found' });
+		await expect(getTeamDetail(as(u1), t)).rejects.toMatchObject({ code: 'forbidden' });
+	});
+
+	it('deleteLeaves は外れる人とプロジェクトを出す', async () => {
+		await seedProject(db, { key: 'P1', name: 'Bravo' });
+		await seedProject(db, { key: 'P2', name: 'Alpha', archived: true });
+		const t = await newTeam('開発', [u1, u2, u3, admin]);
+		await addProjectTeam(as(admin), 'P1', t);
+		await addProjectTeam(as(admin), 'P2', t);
+		await addMember(as(admin), 'P1', u2.id);
+		const other = await newTeam('別', [u3]);
+		await addProjectTeam(as(admin), 'P2', other);
+		const { deleteLeaves } = await getTeamDetail(as(admin), t);
+		expect(deleteLeaves).toEqual([
+			{ userName: 'u1', projects: ['Alpha', 'Bravo'] },
+			{ userName: 'u2', projects: ['Alpha'] },
+			{ userName: 'u3', projects: ['Bravo'] }
+		]);
+		// 実際に消すと、その人たちが外れる
+		await deleteTeam(as(admin), t);
+		expect(await namesOf('P1')).toEqual(['u2']);
+		expect(await namesOf('P2')).toEqual(['u3']); // 管理者の参加の行も消える（全プロジェクトは見える）
+	});
+
+	it('getTeamList の人数とプロジェクト数', async () => {
+		await seedProject(db, { key: 'P1' });
+		await seedProject(db, { key: 'P2' });
+		const b = await newTeam('B 営業', [u1, u2]);
+		await newTeam('A 開発');
+		await addProjectTeam(as(admin), 'P1', b);
+		await addProjectTeam(as(admin), 'P2', b);
+		expect(await getTeamList(as(admin))).toEqual([
+			{ id: expect.any(String), name: 'A 開発', memberCount: 0, projectCount: 0 },
+			{ id: b, name: 'B 営業', memberCount: 2, projectCount: 2 }
+		]);
+		await expect(getTeamList(as(u1))).rejects.toMatchObject({ code: 'forbidden' });
 	});
 });

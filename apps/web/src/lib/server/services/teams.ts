@@ -3,17 +3,18 @@
 //   project_member に (p, u) の行がある ⇔ direct が真、または p に入っているチームのどれかに u がいる
 // 外すときは、先に参加の行を消し、それから関係の行を消す。消すのは「direct が偽」で「外すチーム以外の経路がない」行だけ。
 // 担当から外す・未読を既読にするのは project_member のトリガーが行う。行の数に比例する IN リストは作らない（D1 の変数は 100 個まで）
-import { and, eq, not, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, not, sql, type SQL } from 'drizzle-orm';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
-import { authorize } from '../authz';
+import { authorize, type Role } from '../authz';
 import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { inList } from '../db/limits';
-import { projectMember, projectTeam, team, teamMember, user } from '../db/schema';
+import { project, projectMember, projectTeam, team, teamMember, user } from '../db/schema';
 import { AppError, isUniqueViolation } from '../errors';
 import { parse } from '../validation';
 import { requireProject } from './projects';
+import { teamPathExists } from './team-path';
 
 export const TeamNameSchema = v.pipe(
 	v.string(),
@@ -26,17 +27,6 @@ const TeamInput = v.object({ name: TeamNameSchema });
 const NAME_TAKEN = '同じ名前のチームがあります';
 const nameTaken = () => new AppError('conflict', NAME_TAKEN, { name: [NAME_TAKEN] });
 const teamNotFound = () => new AppError('not_found', 'チームが見つかりません');
-
-/**
- * project_member の行について、チーム経由の経路（行のプロジェクトに入っているチームに、行の人がいる）があるか。
- * exceptTeamId を渡すと、そのチームを除いた経路に限る（外そうとしているチームのほかにも経路があるか）。
- * project_member を別名なしで読む・書く文の条件に使う
- */
-export function teamPathExists(exceptTeamId?: string): SQL {
-	const except =
-		exceptTeamId === undefined ? sql`` : sql` and ${projectTeam.teamId} <> ${exceptTeamId}`;
-	return sql`exists (select 1 from ${projectTeam} inner join ${teamMember} on ${teamMember.teamId} = ${projectTeam.teamId} where ${projectTeam.projectId} = ${projectMember.projectId} and ${teamMember.userId} = ${projectMember.userId}${except})`;
-}
 
 /** 範囲（range の条件をすべて満たす）の参加の行のうち、チーム経由でだけ入っていて teamId のほかに経路がないものを消す文 */
 function leaveDelete(db: DB, teamId: string, ...range: [SQL, ...SQL[]]) {
@@ -202,4 +192,132 @@ export async function removeProjectTeam(
 			.delete(projectTeam)
 			.where(and(eq(projectTeam.projectId, p.id), eq(projectTeam.teamId, teamId)))
 	]);
+}
+
+/** チームの一覧（名前順）。人数とプロジェクト数つき */
+export async function getTeamList(
+	ctx: AppContext
+): Promise<{ id: string; name: string; memberCount: number; projectCount: number }[]> {
+	authorize(ctx.actor, 'user:manage');
+	return ctx.db
+		.select({
+			id: team.id,
+			name: team.name,
+			memberCount: sql<number>`(select count(*) from ${teamMember} where ${teamMember.teamId} = ${team.id})`,
+			projectCount: sql<number>`(select count(*) from ${projectTeam} where ${projectTeam.teamId} = ${team.id})`
+		})
+		.from(team)
+		.orderBy(asc(team.name));
+}
+
+export type TeamDetail = {
+	team: { id: string; name: string };
+	members: {
+		id: string;
+		name: string;
+		email: string;
+		role: Role;
+		disabled: boolean;
+		/** この人をチームから外したときに外れるプロジェクト（プロジェクト名順） */
+		leaves: { key: string; name: string }[];
+	}[];
+	projects: { key: string; name: string; archived: boolean }[];
+	/** 無効化されていない、チームにいない人 */
+	candidates: { id: string; name: string; role: Role }[];
+	/** チームを消したときに外れる人と、外れるプロジェクトの名前 */
+	deleteLeaves: { userName: string; projects: string[] }[];
+};
+
+/** チームの詳細画面に要る行を 1 回の batch（D1 への 1 往復）で引く */
+export async function getTeamDetail(ctx: AppContext, teamId: string): Promise<TeamDetail> {
+	authorize(ctx.actor, 'user:manage');
+	const { db } = ctx;
+	const [teams, members, projects, candidates, leaveRows] = await ctx.readBatch([
+		db.select({ id: team.id, name: team.name }).from(team).where(eq(team.id, teamId)),
+		db
+			.select({
+				id: user.id,
+				name: user.name,
+				email: user.email,
+				role: user.role,
+				disabledAt: user.disabledAt
+			})
+			.from(teamMember)
+			.innerJoin(user, eq(user.id, teamMember.userId))
+			.where(eq(teamMember.teamId, teamId))
+			.orderBy(asc(user.name), asc(user.id)),
+		db
+			.select({ key: project.key, name: project.name, archivedAt: project.archivedAt })
+			.from(projectTeam)
+			.innerJoin(project, eq(project.id, projectTeam.projectId))
+			.where(eq(projectTeam.teamId, teamId))
+			.orderBy(asc(project.name), asc(project.key)),
+		db
+			.select({ id: user.id, name: user.name, role: user.role })
+			.from(user)
+			.where(
+				and(
+					isNull(user.disabledAt),
+					not(
+						sql`exists (select 1 from ${teamMember} where ${teamMember.teamId} = ${teamId} and ${teamMember.userId} = ${user.id})`
+					)
+				)
+			)
+			.orderBy(asc(user.name), asc(user.id)),
+		// チームから外れる（人, プロジェクト）の組。人を外すときも、チームを消すときも同じ組になる。
+		// チームの全プロジェクト・全メンバーの組には、不変条件により参加の行がある
+		db
+			.select({
+				userId: user.id,
+				userName: sql<string>`${user.name}`.as('user_name'),
+				projectKey: project.key,
+				projectName: sql<string>`${project.name}`.as('project_name')
+			})
+			.from(teamMember)
+			.innerJoin(projectTeam, eq(projectTeam.teamId, teamMember.teamId))
+			.innerJoin(
+				projectMember,
+				and(
+					eq(projectMember.projectId, projectTeam.projectId),
+					eq(projectMember.userId, teamMember.userId)
+				)
+			)
+			.innerJoin(user, eq(user.id, teamMember.userId))
+			.innerJoin(project, eq(project.id, projectTeam.projectId))
+			.where(
+				and(
+					eq(teamMember.teamId, teamId),
+					eq(projectMember.direct, false),
+					not(eq(user.role, 'admin')),
+					not(teamPathExists(teamId))
+				)
+			)
+			.orderBy(asc(project.name), asc(project.key))
+	]);
+	const [t] = teams;
+	if (!t) throw teamNotFound();
+	const leavesOf = new Map<string, { key: string; name: string }[]>();
+	const byUser = new Map<string, { userName: string; projects: string[] }>();
+	for (const r of leaveRows) {
+		leavesOf.set(r.userId, [
+			...(leavesOf.get(r.userId) ?? []),
+			{ key: r.projectKey, name: r.projectName }
+		]);
+		const entry = byUser.get(r.userId) ?? { userName: r.userName, projects: [] };
+		entry.projects.push(r.projectName);
+		byUser.set(r.userId, entry);
+	}
+	const nameOrder = (a: { userName: string }, b: { userName: string }) =>
+		a.userName < b.userName ? -1 : a.userName > b.userName ? 1 : 0;
+	return {
+		team: t,
+		members: members.map(({ disabledAt, ...m }) => ({
+			...m,
+			disabled: disabledAt !== null,
+			leaves: leavesOf.get(m.id) ?? []
+		})),
+		projects: projects.map(({ archivedAt, ...p }) => ({ ...p, archived: archivedAt !== null })),
+		candidates,
+		deleteLeaves: [...byUser.values()].sort(nameOrder)
+	};
 }

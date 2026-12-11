@@ -2,10 +2,11 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { authorize } from '../authz';
 import type { AppContext } from '../context';
-import { inList } from '../db/limits';
-import { invitation, invitationProject, projectTeam, team, teamMember } from '../db/schema';
+import { invitation, projectTeam, team, teamMember } from '../db/schema';
 import {
 	invitationProjectsQuery,
+	invitationTeamsQuery,
+	joinsProject,
 	pendingInvitationsQuery,
 	toPendingInvitations
 } from './invitations';
@@ -20,28 +21,18 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 	authorize(ctx.actor, 'user:manage');
 	const { db } = ctx;
 	const of = ofProject(db, key);
-	// このプロジェクトに参加する、受諾されていない招待の ID（参加プロジェクトの名前を引くのに使う）
+	// このプロジェクトに参加する（直接か、チーム経由で）、受諾されていない招待の ID（参加プロジェクトとチームの名前を引くのに使う）
 	const pendingIds = db
 		.select({ id: invitation.id })
 		.from(invitation)
-		.where(
-			and(
-				isNull(invitation.acceptedAt),
-				inList(
-					invitation.id,
-					db
-						.select({ id: invitationProject.invitationId })
-						.from(invitationProject)
-						.where(of(invitationProject.projectId))
-				)
-			)
-		);
+		.where(and(isNull(invitation.acceptedAt), joinsProject(db, of)));
 	const [
 		access,
 		members,
 		users,
 		invitations,
 		invitationProjects,
+		invitationTeams,
 		issueTypes,
 		categories,
 		milestones,
@@ -56,6 +47,7 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		usersQuery(db),
 		pendingInvitationsQuery(db, of),
 		invitationProjectsQuery(db, pendingIds),
+		invitationTeamsQuery(db, pendingIds),
 		// レイアウトも引く（同じ文は 1 回だけ送る。db/read-batch.ts）
 		cachedByKey(issueTypesQuery)(db, key),
 		cachedByKey(categoriesQuery)(db, key),
@@ -84,7 +76,7 @@ export async function getProjectSettingsRows(ctx: AppContext, key: string) {
 		project: checkProjectAccess(ctx, access),
 		members,
 		users,
-		invitations: toPendingInvitations(invitations, invitationProjects),
+		invitations: toPendingInvitations(invitations, invitationProjects, invitationTeams),
 		issueTypes,
 		categories,
 		milestones,

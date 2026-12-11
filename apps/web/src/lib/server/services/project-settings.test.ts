@@ -93,7 +93,7 @@ describe('getProjectSettingsRows', () => {
 		const admin = await seedUser(db, 'admin', 'Admin');
 		const u1 = await seedUser(db, 'member', 'u1');
 		const u2 = await seedUser(db, 'member', 'u2');
-		await seedProject(db, { key: 'ACME' });
+		const { id: acmeId } = await seedProject(db, { key: 'ACME' });
 		await seedProject(db, { key: 'OTHER' });
 		const ctx = ctxOf(base, admin);
 		const { id: dev } = await createTeam(ctx, { name: '開発' });
@@ -104,6 +104,13 @@ describe('getProjectSettingsRows', () => {
 		await addTeamMember(ctx, sales, u1.id);
 		await addProjectTeam(ctx, 'ACME', dev);
 		await addProjectTeam(ctx, 'OTHER', sales);
+		// チーム経由で ACME に入る招待は出て、OTHER のチームだけの招待は出ない
+		for (const [email, teamId] of [
+			['dev@example.com', dev],
+			['sales@example.com', sales]
+		]) {
+			await createInvitation(ctx, { email, role: 'guest', teamIds: [teamId] }, { sendMail: false });
+		}
 
 		const before = roundTrips(db);
 		const rows = await getProjectSettingsRows(ctx, 'ACME');
@@ -124,6 +131,10 @@ describe('getProjectSettingsRows', () => {
 		expect(rows.members.map((m) => [m.name, m.direct])).toEqual([
 			['u1', false],
 			['u2', false]
+		]);
+		expect(rows.invitations).toEqual(await listPendingInvitations(ctx, { projectId: acmeId }));
+		expect(rows.invitations.map((i) => [i.email, i.projects, i.teams])).toEqual([
+			['dev@example.com', [], [{ id: dev, name: '開発' }]]
 		]);
 	});
 });

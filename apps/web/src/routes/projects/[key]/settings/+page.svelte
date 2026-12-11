@@ -406,6 +406,9 @@
 					<div class="invite">
 						<Mail size={16} class="shrink-0 text-muted-foreground" />
 						<span class="min-w-40 flex-1 truncate">{inv.email}</span>
+						{#if inv.teams.length > 0}<span class="text-[0.8125rem] text-muted-foreground">
+								チーム: {inv.teams.map((t) => t.name).join('、')}
+							</span>{/if}
 						{#if inv.expired}<span class="pill pill-urgent">期限切れ</span>{/if}
 						<form method="POST" action="?/reissue" use:enhance>
 							<input type="hidden" name="id" value={inv.id} />

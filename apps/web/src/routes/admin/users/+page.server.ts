@@ -17,7 +17,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 export const actions: Actions = {
 	invite: async ({ request, locals }) => {
 		const fd = await request.formData();
-		const input = { ...formObject(fd), projectIds: fd.getAll('projectIds').map(String) };
+		const input = {
+			...formObject(fd),
+			projectIds: fd.getAll('projectIds').map(String),
+			teamIds: fd.getAll('teamIds').map(String)
+		};
 		return handleAction(async () => {
 			const { url, mailError } = await createInvitation(appContext(locals), input);
 			return { inviteUrl: url, mailError };

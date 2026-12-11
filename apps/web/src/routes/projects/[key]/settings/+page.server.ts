@@ -38,6 +38,7 @@ import {
 } from '#lib/server/services/projects.ts';
 import { removeProjectIconImage, setProjectIconImage } from '#lib/server/services/project-icons.ts';
 import { getProjectSettingsRows } from '#lib/server/services/project-settings.ts';
+import { addProjectTeam, removeProjectTeam } from '#lib/server/services/teams.ts';
 import {
 	createWebhook,
 	deleteWebhook,
@@ -60,15 +61,26 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			categories,
 			milestones,
 			customFields,
-			webhooks
+			webhooks,
+			projectTeams,
+			memberTeams,
+			allTeams
 		} = await getProjectSettingsRows(ctx, params.key);
-		const memberIds = new Set(members.map((m) => m.id));
-		const candidates = users.filter(
-			(u) => !u.disabledAt && u.role !== 'admin' && !memberIds.has(u.id)
-		);
+		// 個人として追加できる人。チーム経由でだけ参加している人も選べる（個人としても追加すると、チームから外れても残る）
+		const direct = new Set(members.filter((m) => m.direct).map((m) => m.id));
+		const viaTeam = new Set(members.filter((m) => !m.direct).map((m) => m.id));
+		const candidates = users
+			.filter((u) => !u.disabledAt && u.role !== 'admin' && !direct.has(u.id))
+			.map((u) => ({ id: u.id, name: u.name, role: u.role, viaTeam: viaTeam.has(u.id) }));
+		const teamIds = new Set(projectTeams.map((t) => t.id));
 		return {
 			members,
 			candidates,
+			projectTeams,
+			memberTeams,
+			/** 追加できるチーム（まだ入っていないもの） */
+			teamCandidates: allTeams.filter((t) => !teamIds.has(t.id)),
+			hasTeams: allTeams.length > 0,
 			invitations,
 			issueTypes,
 			categories,
@@ -146,6 +158,18 @@ export const actions: Actions = {
 		const id = await idOf(request);
 		return handleAction(async () => {
 			await removeMember(appContext(locals), params.key, id);
+		});
+	},
+	addTeam: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			await addProjectTeam(appContext(locals), params.key, id);
+		});
+	},
+	removeTeam: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			await removeProjectTeam(appContext(locals), params.key, id);
 		});
 	},
 	inviteGuest: async ({ request, locals, params }) => {

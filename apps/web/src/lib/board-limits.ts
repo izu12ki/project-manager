@@ -13,6 +13,7 @@ export const BOARD_COLUMN_MAX = 500;
  * 読み込む数を変えられる既定以外の列も、この数まで（services/issues.ts の customLimits・canRaiseLimit）
  */
 export const PROJECT_STATUS_MAX = 16;
+export const STATUS_MAX_MESSAGE = `ステータスは1つのプロジェクトに${PROJECT_STATUS_MAX}個までです`;
 
 /** 列（ステータスのキー）ごとに読み込むカードの数。書いていない列は BOARD_PAGE_SIZE */
 export type BoardLimits = Record<string, number>;

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
+import { PROJECT_STATUS_MAX } from '#lib/board-limits.ts';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import {
 	createCategory,
@@ -265,6 +266,20 @@ describe('issue-fields', () => {
 			await expect(
 				createStatus(as(member), 'ACME', { name: 'X', color: 'pink' })
 			).rejects.toMatchObject({ code: 'forbidden' });
+		});
+
+		it(`1 つのプロジェクトに ${PROJECT_STATUS_MAX} 個まで（既定のステータスも数える）`, async () => {
+			// 既定の 4 個に足して、上限の 1 つ手前まで作る
+			for (let i = 1; i < PROJECT_STATUS_MAX - 4; i++)
+				await createStatus(as(admin), 'ACME', { name: `S${i}`, color: 'gray' });
+			await createStatus(as(admin), 'ACME', { name: '最後', color: 'gray' });
+			expect(await listStatuses(as(admin), 'ACME')).toHaveLength(PROJECT_STATUS_MAX);
+			await expect(
+				createStatus(as(admin), 'ACME', { name: '超過', color: 'gray' })
+			).rejects.toMatchObject({
+				code: 'validation',
+				message: `ステータスは1つのプロジェクトに${PROJECT_STATUS_MAX}個までです`
+			});
 		});
 
 		it('追加したステータスに課題を移せ、削除するとその課題は未着手の末尾に移る', async () => {

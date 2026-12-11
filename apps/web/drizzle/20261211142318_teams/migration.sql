@@ -38,6 +38,7 @@ CREATE UNIQUE INDEX `team_name_uq` ON `team` (`name`);--> statement-breakpoint
 CREATE INDEX `team_member_user_idx` ON `team_member` (`user_id`);--> statement-breakpoint
 -- プロジェクトから外れた人（管理者は全プロジェクトの担当者候補のままなので除く）を、そのプロジェクトの課題の担当から外す。
 -- その人の担当だけを issue_assignee（user_id 先頭の主キー）から引く。どの経路で行が消えても外れる
+-- project_id の前の + は、SQLite にプロジェクトの索引を選ばせないため（選ぶとそのプロジェクトの全課題を読む）
 CREATE TRIGGER `project_member_unassign` AFTER DELETE ON `project_member`
 	WHEN (SELECT `role` FROM `user` WHERE `id` = old.`user_id`) IS NOT 'admin'
 BEGIN
@@ -45,5 +46,5 @@ BEGIN
 		`assignee_ids` = (SELECT json_group_array(`value`) FROM json_each(`issue`.`assignee_ids`) WHERE `value` != old.`user_id`),
 		`updated_at` = cast(unixepoch('subsecond') * 1000 as integer)
 	WHERE `id` IN (SELECT `issue_id` FROM `issue_assignee` WHERE `user_id` = old.`user_id`)
-		AND `project_id` = old.`project_id`;
+		AND +`project_id` = old.`project_id`;
 END;

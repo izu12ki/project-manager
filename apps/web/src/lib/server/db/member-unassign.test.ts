@@ -1,6 +1,6 @@
 // project_member の行が消えたとき、そのプロジェクトの課題の担当から外れることを確かめる。
 // project_member を作り直すマイグレーションでトリガーが消えると、ここが失敗する
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../authz';
 import { createIssue } from '../services/issues';
@@ -57,5 +57,23 @@ describe('project_member_unassign', () => {
 			.delete(projectMember)
 			.where(and(eq(projectMember.projectId, acme.id), eq(projectMember.userId, admin.id)));
 		expect((await assignees('ACME', 1)).ids).toEqual([admin.id]);
+	});
+
+	it('トリガーの UPDATE は担当の行から課題を主キーで引く（プロジェクトの全課題は読まない）', async () => {
+		const [trigger] = await db.all<{ sql: string }>(
+			sql.raw(
+				"select sql from sqlite_master where type = 'trigger' and name = 'project_member_unassign'"
+			)
+		);
+		// トリガー本体の UPDATE を取り出し、old.* をリテラルに置き換えて計画を見る
+		const update = trigger.sql
+			.slice(trigger.sql.indexOf('UPDATE'), trigger.sql.lastIndexOf('END'))
+			.replaceAll('old.`user_id`', "'u'")
+			.replaceAll('old.`project_id`', "'p'");
+		const rows = await db.all<{ detail: string }>(sql.raw(`EXPLAIN QUERY PLAN ${update}`));
+		const plan = rows.map((r) => r.detail).join('\n');
+		expect(plan).toContain('issue_assignee');
+		expect(plan).not.toContain('issue_timeline_idx');
+		expect(plan).not.toMatch(/SCAN issue\b/);
 	});
 });

@@ -235,7 +235,7 @@
 				<label for="bulk-resolution">完了理由</label>
 				<select id="bulk-resolution" class="select" bind:value={resolution} disabled={!editable}>
 					<option value={KEEP}>変更しない</option>
-					<option value="">なし</option>
+					<option value="">未設定</option>
 					{#each RESOLUTIONS as r (r)}<option value={r}>{RESOLUTION_LABEL[r]}</option>{/each}
 				</select>
 

@@ -47,7 +47,9 @@ async function login(page: Page, email: string, password = PW) {
  * E2E のサーバーが使う D1 で SQL を流し、結果の行を返す。既定は手元の D1（scripts/e2e-server.sh の .cloudflare/e2e-state）。
  * E2E_D1_ARGS で scripts/d1.ts に渡す引数を変えられる（検証用 Worker の D1 なら --remote --mode free-check）
  */
-const D1_ARGS = (process.env.E2E_D1_ARGS ?? '--local --persist-to .cloudflare/e2e-state').split(' ');
+const D1_ARGS = (process.env.E2E_D1_ARGS ?? '--local --persist-to .cloudflare/e2e-state').split(
+	' '
+);
 function d1Local(sql: string): Record<string, unknown>[] {
 	const out = execFileSync('node', ['scripts/d1.ts', 'sql', ...D1_ARGS, sql], { encoding: 'utf8' });
 	return JSON.parse(out);

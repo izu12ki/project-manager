@@ -1,12 +1,12 @@
-// D1 のマイグレーションの適用と SQL の実行を、cf で手元（--local）か Cloudflare（--remote）の D1 に対して行う。
+// D1 のマイグレーションの適用と SQL の実行を、cf でローカル（--local）か Cloudflare（--remote）の D1 に対して行う。
 // cf の D1 のコマンドは DB を UUID の ID でしか指せない（名前は受け付けない）ので、ID をここで決めて渡す。
-// 手元は cloudflare.config.ts の LOCAL_D1_ID、Cloudflare は cloudflare.config.ts の DB の名前で D1 の一覧から探す。
+// ローカルは cloudflare.config.ts の LOCAL_D1_ID、Cloudflare は cloudflare.config.ts の DB の名前で D1 の一覧から探す。
 //
 //   node scripts/d1.ts migrate --local [--persist-to <dir>]    # .d1-migrations/ を適用する（先に pnpm db:sync）
 //   node scripts/d1.ts migrate --remote
 //   node scripts/d1.ts sql --local [--persist-to <dir>] "<SQL>" # 1 文を流し、結果の行を JSON の配列で出す
 //   node scripts/d1.ts sql --remote "<SQL>"
-//   node scripts/d1.ts file --local [--persist-to <dir>] <file.sql> # SQL のファイルを流す（手元だけ。計測用のデータの投入）
+//   node scripts/d1.ts file --local [--persist-to <dir>] <file.sql> # SQL のファイルを流す（ローカルだけ。計測用のデータの投入）
 //
 // --persist-to の既定は .cloudflare/state（vite dev と同じ）。E2E・計測は vite.config.ts の localState と同じ場所を渡す。
 // --mode を付けると、そのモードの設定の DB の名前で探す（既定は production。scripts/free-plan-check.sh は free-check）
@@ -27,7 +27,8 @@ const { positionals, values } = parseArgs({
 	}
 });
 const [command, arg] = positionals;
-if (values.local === values.remote) throw new Error('--local か --remote のどちらかを指定してください');
+if (values.local === values.remote)
+	throw new Error('--local か --remote のどちらかを指定してください');
 
 const cf = (args: string[], stdio: 'inherit' | 'pipe' = 'pipe') =>
 	execFileSync('pnpm', ['exec', 'cf', ...args], {
@@ -50,13 +51,17 @@ function remoteId(): string {
 }
 
 /**
- * 手元の D1 の SQLite のファイル。cf d1 raw は SQL を引数で受け取るので、大きなファイルは渡せない。
+ * ローカルの D1 の SQLite のファイル。cf d1 raw は SQL を引数で受け取るので、大きなファイルは渡せない。
  * サーバーを止めてから使う（動いている workerd と同時に書き込まない）
  */
 function localSqlite(): string {
-	const dir = path.join(values['persist-to'] ?? '.cloudflare/state', 'v3/d1/miniflare-D1DatabaseObject');
+	const dir = path.join(
+		values['persist-to'] ?? '.cloudflare/state',
+		'v3/d1/miniflare-D1DatabaseObject'
+	);
 	const files = readdirSync(dir).filter((f) => f.endsWith('.sqlite') && f !== 'metadata.sqlite');
-	if (files.length !== 1) throw new Error(`${dir} に D1 のファイルが 1 つではありません: ${files.join(', ')}`);
+	if (files.length !== 1)
+		throw new Error(`${dir} に D1 のファイルが 1 つではありません: ${files.join(', ')}`);
 	return path.join(dir, files[0]);
 }
 
@@ -80,7 +85,9 @@ if (command === 'migrate') {
 		cf(['d1', 'raw', ...target, '--sql', arg])
 	);
 	const { columns, rows } = out.at(-1)!.results;
-	console.log(JSON.stringify(rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])))));
+	console.log(
+		JSON.stringify(rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]]))))
+	);
 } else {
 	throw new Error(
 		'使い方: node scripts/d1.ts migrate|sql|file --local|--remote [--persist-to <dir>] [--mode <mode>] ["<SQL>" | <file>]'

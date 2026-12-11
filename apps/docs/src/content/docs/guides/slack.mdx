@@ -18,7 +18,7 @@ import { Steps } from '@astrojs/starlight/components';
 5. トークンを Worker のシークレットに設定します。
 
    ```sh
-   pnpm exec wrangler secret put SLACK_BOT_TOKEN
+   pnpm exec cf workers secrets update SLACK_BOT_TOKEN --worker tact --type secret_text
    ```
 
 </Steps>

@@ -59,7 +59,7 @@ body:
     id: logs
     attributes:
       label: ログ・スクリーンショット
-      description: ブラウザのコンソールや `wrangler tail` の出力があれば貼ってください
+      description: ブラウザのコンソールや `cf observability tail` の出力があれば貼ってください
   - type: checkboxes
     id: checks
     attributes:

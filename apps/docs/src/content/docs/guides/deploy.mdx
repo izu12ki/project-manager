@@ -23,13 +23,15 @@ import { Steps } from '@astrojs/starlight/components';
 
    ```bash
    cd apps/web
-   pnpm exec wrangler login
-   pnpm exec wrangler d1 create project-manager --location apac   # --location は利用者に近い地域（日本なら apac）
-   pnpm db:migrate:remote                                         # テーブルを作る
-   pnpm exec wrangler r2 bucket create project-manager-attachments
+   pnpm exec cf auth login
+   pnpm exec cf d1 create --name project-manager --primary-location-hint apac   # 利用者に近い地域（日本なら apac）
+   pnpm db:migrate:remote                                                      # テーブルを作る
+   pnpm exec cf r2 buckets create --name project-manager-attachments
    ```
 
-   D1 は `apps/web/wrangler.jsonc` の `database_name`（`project-manager`）で結び付くので、表示される `database_id` を設定ファイルに書く必要はありません。設定ファイルへの追加を聞かれたら「いいえ」を選びます。別の名前で作る場合は、`database_name` も同じ名前に変えてください。R2 のバケットも同じく、名前を `bucket_name`（`project-manager-attachments`）と同じにします。
+   `cf` は Cloudflare の CLI で、`pnpm install` で入ります。`cf auth login` はブラウザを開いてログインします。
+
+   D1 と R2 は `apps/web/cloudflare.config.ts` の名前（`project-manager`・`project-manager-attachments`）で結び付くので、表示される ID を設定ファイルに書く必要はありません。別の名前で作る場合は、設定ファイルの `name` も同じ名前に変えてください。
 
 3. デプロイする
 
@@ -42,11 +44,11 @@ import { Steps } from '@astrojs/starlight/components';
 4. シークレットを登録する
 
    ```bash
-   pnpm exec wrangler secret put BETTER_AUTH_SECRET   # `openssl rand -base64 32` の出力
-   pnpm exec wrangler secret put BETTER_AUTH_URL      # 手順 3 で表示された URL
+   pnpm exec cf workers secrets update BETTER_AUTH_SECRET --worker tact --type secret_text   # `openssl rand -base64 32` の出力
+   pnpm exec cf workers secrets update BETTER_AUTH_URL --worker tact --type secret_text      # 手順 3 で表示された URL
    ```
 
-   シークレットは登録した時点で反映されるので、もう一度デプロイする必要はありません。
+   値は実行したあとに聞かれるので、貼り付けます。シークレットは登録した時点で反映されるので、もう一度デプロイする必要はありません。`tact` は Worker の名前（`apps/web/cloudflare.config.ts` の `name`）です。
 
    メールを送る場合は `MAIL_PROVIDER` / `MAIL_FROM`（SMTP2GO・Resend では `MAIL_API_KEY` も）を登録します（[メール送信の設定](/guides/mail/)）。登録しなければ招待リンクは画面に表示されるので、手で相手に渡せます。
 
@@ -58,4 +60,4 @@ import { Steps } from '@astrojs/starlight/components';
 
 ## 独自ドメインを使う
 
-Cloudflare ダッシュボードの Workers の「Settings → Domains & Routes」で設定し、`pnpm exec wrangler secret put BETTER_AUTH_URL` でその URL を登録し直します。
+Cloudflare ダッシュボードの Workers の「Settings → Domains & Routes」で設定し、`pnpm exec cf workers secrets update BETTER_AUTH_URL --worker tact --type secret_text` でその URL を登録し直します。

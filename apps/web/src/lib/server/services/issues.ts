@@ -97,6 +97,7 @@ import {
 import { assertWritable, forgetProject, requireProject, type ProjectRow } from './projects';
 import { clearOwnWatchUnread } from './watch-unread';
 import { assignableUsersRead, toAssignable, type AssignableUser } from './assignable-cache';
+import { issueNamer, issueTypesRead } from './issue-names';
 
 const STALE = '並び順が古くなっています。画面を再読み込みしてください';
 
@@ -588,16 +589,25 @@ export async function listBoard(
 				: unfilteredBoardCards(db, key),
 			filtered ? boardCountsQuery(db, of, filters, where) : unfilteredBoardCounts(db, key),
 			cachedByKey(milestonesQuery)(db, key),
-			boardTypesRead(db, key),
+			issueTypesRead(db, key),
 			boardCategoriesRead(db, key),
 			assignableUsersRead(db, key)
 		]);
 	checkProjectAccess(ctx, access);
-	const toCard = await boardCardNamer(db, rows, {
+	const names = await issueNamer(db, rows, {
 		types,
 		categories,
 		milestones,
 		users: toAssignable(assignable)
+	});
+	const toCard = (row: BoardCardRow): BoardCard => ({
+		id: row.id,
+		number: row.number,
+		title: row.title,
+		priority: row.priority,
+		dueDate: row.dueDate,
+		parentNumber: row.parentNumber,
+		...names(row)
 	});
 	const columns: Record<Status, BoardCard[]> = Object.fromEntries(
 		statuses.map((s) => [s.key, [] as BoardCard[]])
@@ -633,77 +643,15 @@ export function boardFilterConds(
 }
 
 /**
- * カードの名前に使う、プロジェクトの種別（テンプレートは読まない）とカテゴリー。カテゴリーは categoriesQuery と同じ並び
- * （作成日時・ID）にするが、文では並べ替えない（並べ替えた行も D1 の読み取りに数えられる）。並べ替えは boardCardNamer で行う
+ * カードの名前に使う、プロジェクトのカテゴリー。categoriesQuery と同じ並び（作成日時・ID）にするが、文では並べ替えない
+ * （並べ替えた行も D1 の読み取りに数えられる）。並べ替えは issueNamer（issue-names.ts）で行う
  */
-const boardTypesRead = cachedByKey((db, of) =>
-	db
-		.select({ id: issueType.id, name: issueType.name, color: issueType.color })
-		.from(issueType)
-		.where(of(issueType.projectId))
-);
 const boardCategoriesRead = cachedByKey((db, of) =>
 	db
 		.select({ id: category.id, name: category.name, createdAt: category.createdAt })
 		.from(category)
 		.where(of(category.projectId))
 );
-
-/**
- * カードの行に名前を付ける関数を返す。担当者は assigneeIds の順、カテゴリーはプロジェクトの並び。
- * 一覧にない ID（削除したカテゴリー・種別・マイルストーン、存在しないユーザー）は除く（null にする）。
- * 担当者候補（無効化されていない参加者と管理者）にいない担当者（無効化した人・参加していない元管理者）だけ、
- * ユーザーの表から読む。そういうカードを出すときだけ D1 への往復が 1 回増える
- */
-async function boardCardNamer(
-	db: DB,
-	rows: BoardCardRow[],
-	known: {
-		types: { id: string; name: string; color: ColorName }[];
-		categories: { id: string; name: string; createdAt: Date }[];
-		milestones: MilestoneRow[];
-		users: AssignableUser[];
-	}
-): Promise<(row: BoardCardRow) => BoardCard> {
-	const typeOf = new Map(known.types.map((t) => [t.id, t]));
-	const milestoneName = new Map(known.milestones.map((m) => [m.id, m.name]));
-	const userName = new Map(known.users.map((u) => [u.id, u.name]));
-	const categories = known.categories.toSorted(
-		(a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1)
-	);
-	// カテゴリーの並びの順位。カードごとにカテゴリーの一覧を見ると、カテゴリー数 × カード数の CPU 時間がかかる
-	// （カテゴリーの数に上限はない）。カードの持つ ID だけを順位で並べる
-	const categoryRank = new Map(categories.map((c, i) => [c.id, i]));
-	const unknown = [...new Set(rows.flatMap((r) => r.assigneeIds))].filter(
-		(id) => !userName.has(id)
-	);
-	if (unknown.length > 0) {
-		const found = await db
-			.select({ id: user.id, name: user.name })
-			.from(user)
-			.where(inList(user.id, unknown));
-		for (const u of found) userName.set(u.id, u.name);
-	}
-	return (row) => {
-		const type = row.typeId ? typeOf.get(row.typeId) : undefined;
-		return {
-			id: row.id,
-			number: row.number,
-			title: row.title,
-			typeName: type?.name ?? null,
-			typeColor: type?.color ?? null,
-			priority: row.priority,
-			dueDate: row.dueDate,
-			parentNumber: row.parentNumber,
-			milestoneName: (row.milestoneId ? milestoneName.get(row.milestoneId) : undefined) ?? null,
-			assigneeNames: row.assigneeIds.flatMap((id) => userName.get(id) ?? []),
-			categoryNames: [...new Set(row.categoryIds)]
-				.flatMap((id) => categoryRank.get(id) ?? [])
-				.sort((a, b) => a - b)
-				.map((i) => categories[i].name)
-		};
-	};
-}
 
 /**
  * 既定（BOARD_PAGE_SIZE）と違う列の上限を、ステータスの順に並べる（文の形を決めるので順を固定する）。

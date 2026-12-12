@@ -104,6 +104,19 @@ export function isStale(d: Draft, current: DraftBase): boolean {
 }
 
 /**
+ * 復元するタイトル・本文。下書きで変えていない項目（編集を始めたときの値のまま）は今の値にする。
+ * 変えていない項目まで下書きの値に戻すと、その後にほかの人が変えた分を保存で元に戻してしまう
+ */
+export function restoredValues(d: Draft, current: DraftBase): DraftBase {
+	const pick = (draft: string | undefined, base: string | undefined, now: string) =>
+		draft === undefined || (d.base && draft === base) ? now : draft;
+	return {
+		title: pick(d.title, d.base?.title, current.title),
+		body: pick(d.body, d.base?.body, current.body)
+	};
+}
+
+/**
  * 入力のたびに呼ぶ書き込み。最後の入力から少し間をおいて書く。
  * 画面を離れるときは flush で待たずに書き、送信に成功したら cancel で捨てる（その後の flush では書かない）
  */

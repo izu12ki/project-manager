@@ -6,6 +6,7 @@ import {
 	draftWriter,
 	isStale,
 	readDraft,
+	restoredValues,
 	writeDraft,
 	type DraftTarget
 } from './drafts';
@@ -146,6 +147,39 @@ describe('drafts', () => {
 		);
 		expect(isStale({ body: 'x', savedAt: 0, base: { title: 'z', body: 'b' } }, current)).toBe(true);
 		expect(isStale({ body: 'x', savedAt: 0, base: { title: 'a', body: 'z' } }, current)).toBe(true);
+	});
+
+	it('restoredValues は、下書きで変えていない項目を今の値にする（ほかの人の変更を戻さない）', () => {
+		const current = { title: '今のタイトル', body: 'ほかの人の本文' };
+		// タイトルだけ変えた下書き。本文は編集を始めたときのまま
+		const d = {
+			title: '下書きのタイトル',
+			body: '元の本文',
+			savedAt: 0,
+			base: { title: '元', body: '元の本文' }
+		};
+		expect(restoredValues(d, current)).toEqual({
+			title: '下書きのタイトル',
+			body: 'ほかの人の本文'
+		});
+		// 本文だけ変えた下書き
+		const e = {
+			title: '元',
+			body: '下書きの本文',
+			savedAt: 0,
+			base: { title: '元', body: '元の本文' }
+		};
+		expect(restoredValues(e, current)).toEqual({ title: '今のタイトル', body: '下書きの本文' });
+		// base がない（古い形の）下書きはそのまま
+		expect(restoredValues({ title: 't', body: 'b', savedAt: 0 }, current)).toEqual({
+			title: 't',
+			body: 'b'
+		});
+		// タイトルを持たない下書き
+		expect(restoredValues({ body: 'b', savedAt: 0 }, current)).toEqual({
+			title: '今のタイトル',
+			body: 'b'
+		});
 	});
 
 	it('draftWriter は 1000ms おいて、最後の値だけを書く', () => {

@@ -78,6 +78,8 @@
 		description = draft.body;
 		draft = null;
 	}
+	const isIssuePage = (location: string) =>
+		/^\/projects\/[^/]+\/issues\/\d+$/.test(new URL(location, window.location.href).pathname);
 	function discardBackup() {
 		writer?.cancel();
 		if (draftTarget) clearDraft(draftTarget);
@@ -98,8 +100,9 @@
 	method="POST"
 	use:enhance={() =>
 		async ({ result, update }) => {
-			// 起票できたら（課題の画面へ移る）バックアップを消す
-			if (result.type === 'redirect') discardBackup();
+			// 起票できたら（課題の画面へ移る）バックアップを消す。セッションが切れていたときの
+			// ログイン画面へのリダイレクトでは残す（ログインし直した後に復元できるように）
+			if (result.type === 'redirect' && isIssuePage(result.location)) discardBackup();
 			await update();
 		}}
 	class="grid gap-3"

@@ -2398,19 +2398,44 @@ test('タイトル・本文の編集は保存せずに離れても、次に開�
 	await reload();
 	await expect(banner).toBeHidden();
 
-	// 下書きの後にほかの人がタイトルを変えていたら、帯で知らせる
+	// 下書きの後にほかの人がタイトル・本文を変えていたら、帯で知らせる。
+	// 復元しても、下書きで変えていない本文はほかの人の変更のままにする（保存で戻さない）
 	await editButton.click();
 	await titleBox.fill('古い下書き');
 	await reload();
 	await expect(banner).toBeVisible();
 	await expect(banner).not.toContainText('ほかの人');
 	d1Local(
-		"update issue set title = 'ほかの人が変えた' where number = 1 and project_id = (select id from project where key = 'ACME')"
+		"update issue set title = 'ほかの人が変えた', description = 'ほかの人の本文' where number = 1 and project_id = (select id from project where key = 'ACME')"
 	);
 	await reload();
 	await expect(heading).toHaveText('ほかの人が変えた');
 	await expect(banner).toContainText('この後に、ほかの人がタイトル・本文を変えています');
+	await banner.getByRole('button', { name: '復元する' }).click();
+	await expect(titleBox).toHaveValue('古い下書き');
+	await expect(page.locator('textarea#issue-description')).toHaveValue('ほかの人の本文');
+	await region.getByRole('button', { name: 'キャンセル' }).click();
+	await page
+		.getByRole('alertdialog', { name: 'タイトル・本文の変更を破棄しますか？' })
+		.getByRole('button', { name: '破棄する' })
+		.click();
+	await expect(region).toBeHidden();
+
+	// 課題のページで編集中に別の課題へ移って戻ると、編集は閉じて帯が出る
+	// （編集を始めたときの値で入力欄を開き直さない）
+	await editButton.click();
+	await titleBox.fill('移る前の下書き');
+	await page
+		.getByRole('region', { name: '子課題' })
+		.getByRole('link', { name: 'ログイン画面の文言修正' })
+		.click();
+	await expect(page).not.toHaveURL(/\/issues\/1$/);
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/1$/);
+	await expect(region).toBeHidden();
+	await expect(banner).toBeVisible();
 	await banner.getByRole('button', { name: '破棄する' }).click();
+	await expect(banner).toBeHidden();
 
 	// シートで編集中に閉じても残り、開き直すと帯が出る
 	await page.goto('/projects/ACME/timeline');
@@ -2507,4 +2532,14 @@ test('書きかけの起票は、次に起票画面を開いたときに復元�
 	await expect(page.getByRole('heading', { name: '書きかけの課題' })).toBeVisible();
 	await open('/projects/ACME/issues/new');
 	await expect(banner).toBeHidden();
+
+	// セッションが切れていて起票できなかったら（ログイン画面へ移る）、バックアップを残す
+	await title.fill('ログインし直す前の課題');
+	await page.context().clearCookies();
+	await page.getByRole('button', { name: '起票する' }).first().click();
+	await expect(page).toHaveURL(/\/login/);
+	await login(page, 'admin@example.com');
+	await open('/projects/ACME/issues/new');
+	await expect(banner).toBeVisible();
+	await banner.getByRole('button', { name: '破棄する' }).click();
 });

@@ -53,6 +53,7 @@
 		draftWriter,
 		isStale,
 		readDraft,
+		restoredValues,
 		type Draft,
 		type DraftBase,
 		type DraftTarget
@@ -325,6 +326,14 @@
 		base: DraftBase;
 	} | null>(null);
 	const editing = $derived(editStart?.issue === issueKey);
+	// 課題を切り替えたら編集を閉じる（課題のページでは、同じコンポーネントのまま別の課題に移る）。
+	// 開いたままにすると、戻ってきたときに編集を始めたときの値で入力欄を開き直してしまう。入力は帯から復元する
+	$effect.pre(() => {
+		void issueKey;
+		untrack(() => {
+			if (editStart && editStart.issue !== issueKey) editStart = null;
+		});
+	});
 	let editRegion = $state<HTMLElement>();
 	let discardDialog = $state<HTMLDialogElement>();
 	const savedTitleBody = () => ({ title: shown.title, body: shown.description });
@@ -386,12 +395,7 @@
 		const d = editDraft?.draft;
 		if (!d) return;
 		// 注意を見た上で続けるので、次は今の値を元にして比べる
-		editStart = {
-			issue: issueKey,
-			title: d.title ?? shown.title,
-			body: d.body,
-			base: savedTitleBody()
-		};
+		editStart = { issue: issueKey, ...restoredValues(d, savedTitleBody()), base: savedTitleBody() };
 		editDraft = null;
 	}
 	/** 保存・破棄したとき。待っている書き込みも捨てる（画面を離れたときの flush で戻ってこないように） */

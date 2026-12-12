@@ -426,8 +426,14 @@ export const issue = sqliteTable(
 	(t) => [
 		uniqueIndex('issue_project_number_uq').on(t.projectId, t.number),
 		// カンバン: 列の先頭 N 件を、並び順（position, number）に索引だけで読んで止める。削除した課題も索引で飛ばす
-		// （services/issues.ts の boardCardsQuery）。一覧の「完了以外」・列の末尾の位置（max(position)）も先頭の 2 列で使う
+		// （services/issues.ts の boardCardsQuery）。列の末尾の位置（max(position)）も先頭の 2 列で使う
 		index('issue_board_idx').on(t.projectId, t.status, t.position, t.number, t.deletedAt),
+		// 課題一覧の既定（完了以外・番号順）の 1 ページを、完了の課題を飛ばしながら読まずに 25 件だけ読む
+		// （services/issues.ts の listFilterConds）。完了以外の課題だけの索引なので、完了の課題が多くても読む行は増えない。
+		// 'done' は DONE_STATUS と同じ値。文の側も同じ字面（status <> 'done'）で書かないと SQLite はこの索引を使わない
+		index('issue_open_idx')
+			.on(t.projectId, t.number)
+			.where(sql`${t.status} <> 'done' and ${t.deletedAt} is null`),
 		// タイムライン: 表示の開始日以降に終わる課題だけを、ステータスごとに読む（services/issues.ts の timelineQueries）
 		index('issue_timeline_idx').on(
 			t.projectId,

@@ -449,9 +449,10 @@ function doneSide(statuses: string[] | undefined | null): boolean | undefined {
 /**
  * 課題一覧の画面と API の一覧の絞り込み。filterConds と同じ考え方で値の配列を受け、D1 が読む行を減らす形にする
  * （1 ページ分を番号などの順に読んで止める一覧より、件数を数える文で効く）。
- * - 完了以外: status <> 'done' は索引の範囲にならず、完了した課題も読む。プロジェクトの完了以外のステータスの IN にして、
- *   issue_board_idx（プロジェクト・ステータス）の範囲だけを読む（課題のステータスは必ずプロジェクトのステータスにある）。
- *   個々のステータスを複数選んだときも IN で、同じ索引の範囲を読む
+ * - 完了以外: status <> 'done' と書き、完了以外の課題だけの部分索引 issue_open_idx（プロジェクト・番号）から読む。
+ *   番号順の 1 ページは索引の順に 25 件読んで止まり、件数やほかの並び順でも完了した課題は読まない。
+ *   部分索引の WHERE と字面で合わせるため、'done'（DONE_STATUS）は値として渡さずに文に書く。
+ *   個々のステータスを選んだときは IN で、issue_board_idx（プロジェクト・ステータス）の範囲を読む
  * - 担当者（人だけ）: その人たちの課題を issue_assignee から読む。プロジェクトの条件は +project_id にして、SQLite にプロジェクトの
  *   索引を使わせない（使うとプロジェクトの課題をすべて読み、担当者を 1 件ずつ確かめる）。
  *   未割当を一緒に選んだときは、担当者のいない課題は索引にないので、プロジェクトの課題を読んで JSON の列で確かめる
@@ -486,8 +487,7 @@ export function listFilterConds(
 			statuses === null
 				? sql`0`
 				: statuses?.[0] === 'open'
-					? sql`${issue.status} in (select ${issueStatus.key} from ${issueStatus}
-					where ${and(of(issueStatus.projectId), ne(issueStatus.key, DONE_STATUS))})`
+					? sql`${issue.status} <> 'done'`
 					: statuses && oneOf(issue.status, statuses),
 		assignee: byAssignee
 			? sql`${issue.id} in (select ${issueAssignee.issueId} from ${issueAssignee}

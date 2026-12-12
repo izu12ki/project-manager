@@ -2,6 +2,7 @@ import type { Client, InArgs } from '@libsql/client';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ISSUE_SORT_KEYS, type IssueSort } from '#lib/issue-sort.ts';
+import { DONE_STATUS } from '#lib/labels.ts';
 import type { ListFilters } from '#lib/issue-filters.ts';
 import { ISSUE_PAGE_SIZE } from '#lib/pagination.ts';
 import type { Actor } from '../authz';
@@ -314,16 +315,26 @@ describe('getIssueListRows', () => {
 			.toSQL();
 		const client = (db as unknown as { $client: Client }).$client;
 		const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
-		return { details: r.rows.map((row) => String(row.detail)), params };
+		return { details: r.rows.map((row) => String(row.detail)), params, text };
 	}
 
 	it('完了以外・番号順の 1 ページは issue_open_idx を番号の順に読む（完了の課題を飛ばしながら読まない）', async () => {
 		const { details, params } = await defaultPagePlan();
 		// 部分索引の WHERE と字面で合わせるため、'done' は値として渡さずに文に書く
 		expect(params).not.toContain('done');
-		expect(details.some((d) => d.includes('issue_open_idx'))).toBe(true);
-		// 外側の文を並べ替えない（索引の順に読んで 25 件で止まる）
-		expect(details).not.toContain('USE TEMP B-TREE FOR ORDER BY');
+		expect(details).toContain('SEARCH issue USING INDEX issue_open_idx (project_id=?)');
+		// 並べ替えない（索引の順に読んで 25 件で止まる）
+		expect(details.filter((d) => d.includes('TEMP B-TREE'))).toEqual([]);
+	});
+
+	it("索引と「完了以外」の条件に書いた 'done' は DONE_STATUS と同じ値", async () => {
+		const { text } = await defaultPagePlan();
+		const client = (db as unknown as { $client: Client }).$client;
+		const index = await client.execute(
+			"select sql from sqlite_master where type = 'index' and name = 'issue_open_idx'"
+		);
+		expect(String(index.rows[0]?.sql)).toContain(`"status" <> '${DONE_STATUS}'`);
+		expect(text).toContain(`"status" <> '${DONE_STATUS}'`);
 	});
 
 	it('完了から戻した課題は、既定の一覧にまた出る', async () => {

@@ -132,13 +132,11 @@ const categoriesJson = sql<string>`(select json_group_array(json_object('id', ${
 	from ${category} where ${category.id} in (select value from json_each(${issue.categoryIds})))`;
 
 /**
- * 一覧の画面用の、担当者・カテゴリーの名前だけの配列（並び順は assigneesJson・categoriesJson と同じ）。
+ * 一覧の画面（自分の課題・ウォッチ中）用の、担当者の名前だけの配列（並び順は assigneesJson と同じ）。
  * 画面は ID を使わないので、ID の分だけ画面へ渡すデータを小さくする
  */
 const assigneeNamesJson = sql<string>`(select json_group_array(${user.name} order by j.key)
 	from json_each(${issue.assigneeIds}) as j join ${user} on ${user.id} = j.value)`;
-const categoryNamesJson = sql<string>`(select json_group_array(${category.name} order by ${category.createdAt}, ${category.id})
-	from ${category} where ${category.id} in (select value from json_each(${issue.categoryIds})))`;
 
 // batch に入れても列名が重ならないよう、join した表の列と式には別名を付ける（D1 の batch は同じ名前の列をまとめてしまう）
 const shownColumns = {
@@ -156,9 +154,9 @@ const shownColumns = {
 	updatedAt: issue.updatedAt
 };
 /**
- * 一覧の画面（課題一覧・自分の課題）で表示する列。表示しない列も読むと、D1 の結果の解釈・
+ * 一覧の画面（自分の課題・ウォッチ中）で表示する列。表示しない列も読むと、D1 の結果の解釈・
  * JSON の列の変換・画面へ渡すデータの書き出しが行数の分だけ増えるので、表示に要る列だけにする。
- * 課題の ID も読まない。カテゴリーは課題一覧だけが表示するので、issueListViewQuery で足す
+ * 課題の ID も読まない。課題一覧は名前を ID のまま読む（issueListViewQuery）
  */
 const listViewColumns = {
 	...shownColumns,
@@ -239,11 +237,32 @@ export function issueListQuery(db: DB, where: SQL | undefined, order: SQL[]) {
 }
 
 /**
- * 課題一覧の画面の select。issueListQuery より列が少ない（listViewColumns とカテゴリーの名前）。
- * 結果は toIssueListViewItems と、categoriesJson の JSON.parse で直す
+ * 課題一覧の画面の列。種別・マイルストーン・担当者・カテゴリーは ID のまま読み、名前は課題一覧（issue-list.ts）が
+ * 同じ batch で読むプロジェクトの一覧から issueNamer で付ける。課題ごとに名前の表を引くと、1 件あたり数行を読む
+ * （担当者 1 人で 3 行、カテゴリーは空でも 2 行）。親の番号だけは join で読む（子課題 1 件につき 1 行）
  */
+const listPageColumns = {
+	number: issue.number,
+	title: issue.title,
+	status: issue.status,
+	priority: issue.priority,
+	startDate: issue.startDate,
+	dueDate: issue.dueDate,
+	parentNumber: sql<number | null>`${parent.number}`.as('parent_number'),
+	createdAt: issue.createdAt,
+	updatedAt: issue.updatedAt,
+	typeId: issue.typeId,
+	milestoneId: issue.milestoneId,
+	assigneeIds: issue.assigneeIds,
+	categoryIds: issue.categoryIds
+};
+
+/** 課題一覧の画面の select（listPageColumns）。batch にも入れられる */
 export function issueListViewQuery(db: DB, where: SQL | undefined, order: SQL[]) {
-	return selectIssueListView(db, { categoriesJson: categoryNamesJson.as('categories_json') })
+	return db
+		.select(listPageColumns)
+		.from(issue)
+		.leftJoin(parent, eq(issue.parentId, parent.id))
 		.where(where)
 		.orderBy(...order);
 }
@@ -290,8 +309,7 @@ export function toIssueListItems<R extends { assigneesJson: string; categoriesJs
 }
 
 /**
- * selectIssueListView の行の担当者の JSON の列を assigneeNames に直す。
- * issueListViewQuery のカテゴリーの JSON の列（categoriesJson）は、課題一覧の側で直す
+ * selectIssueListView の行の担当者の JSON の列を assigneeNames に直す
  */
 export function toIssueListViewItems<R extends { assigneesJson: string }>(rows: R[]) {
 	return rows.map(({ assigneesJson, ...r }) => ({

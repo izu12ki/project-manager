@@ -91,34 +91,57 @@ export async function deleteTeam(ctx: AppContext, teamId: string): Promise<void>
 	if (deleted.length === 0) throw teamNotFound();
 }
 
-/**
- * チームに人を入れ、チームが入っている全プロジェクトに参加させる（既にいれば何もしない）。
- * 管理者・ゲスト・閲覧者も入れられる（管理者も参加の行を持ち、管理者から外れてもチームのプロジェクトに残る）
- */
 export async function addTeamMember(
 	ctx: AppContext,
 	teamId: string,
 	userId: string
 ): Promise<void> {
+	await addTeamMembers(ctx, teamId, [userId]);
+}
+
+/**
+ * チームに何人もまとめて入れ、チームが入っている全プロジェクトに参加させる（既にいれば何もしない）。
+ * 管理者・ゲスト・閲覧者も入れられる（管理者も参加の行を持ち、管理者から外れてもチームのプロジェクトに残る）。
+ * 入れられない人が 1 人でもいれば、誰も入れない
+ */
+export async function addTeamMembers(
+	ctx: AppContext,
+	teamId: string,
+	userIds: string[]
+): Promise<void> {
 	authorize(ctx.actor, 'user:manage');
 	await requireTeam(ctx, teamId);
-	const [u] = await ctx.db
+	const ids = [...new Set(userIds)];
+	if (ids.length === 0) throw new AppError('validation', '追加するユーザーを選んでください');
+	const found = await ctx.db
 		.select({ disabledAt: user.disabledAt })
 		.from(user)
-		.where(eq(user.id, userId));
-	if (!u || u.disabledAt) throw new AppError('validation', '追加できないユーザーです');
+		.where(inList(user.id, ids));
+	if (found.length !== ids.length || found.some((u) => u.disabledAt)) {
+		throw new AppError('validation', '追加できないユーザーです');
+	}
+	// 人数・プロジェクト数によらず変数を増やさないよう、user と project_team から選んで入れる
 	await ctx.db.batch([
-		ctx.db.insert(teamMember).values({ teamId, userId }).onConflictDoNothing(),
+		ctx.db
+			.insert(teamMember)
+			.select(
+				ctx.db
+					.select({ teamId: sql<string>`${teamId}`.as('team_id'), userId: user.id })
+					.from(user)
+					.where(inList(user.id, ids))
+			)
+			.onConflictDoNothing(),
 		ctx.db
 			.insert(projectMember)
 			.select(
 				ctx.db
 					.select({
 						projectId: projectTeam.projectId,
-						userId: sql<string>`${userId}`.as('user_id'),
+						userId: user.id,
 						direct: sql<boolean>`0`.as('direct')
 					})
 					.from(projectTeam)
+					.innerJoin(user, inList(user.id, ids))
 					.where(eq(projectTeam.teamId, teamId))
 			)
 			.onConflictDoNothing()
@@ -223,7 +246,7 @@ export type TeamDetail = {
 	}[];
 	projects: { key: string; name: string; archived: boolean }[];
 	/** 無効化されていない、チームにいない人 */
-	candidates: { id: string; name: string; role: Role }[];
+	candidates: { id: string; name: string; email: string; role: Role }[];
 	/** チームを消したときに外れる人と、外れるプロジェクトの名前 */
 	deleteLeaves: { userName: string; projects: string[] }[];
 };
@@ -253,7 +276,7 @@ export async function getTeamDetail(ctx: AppContext, teamId: string): Promise<Te
 			.where(eq(projectTeam.teamId, teamId))
 			.orderBy(asc(project.name), asc(project.key)),
 		db
-			.select({ id: user.id, name: user.name, role: user.role })
+			.select({ id: user.id, name: user.name, email: user.email, role: user.role })
 			.from(user)
 			.where(
 				and(

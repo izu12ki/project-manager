@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull, not, sql, type SQL } from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
+import { inList } from '../db/limits';
 import { union } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
@@ -221,19 +222,42 @@ export async function listMembers(ctx: AppContext, key: string) {
 }
 
 export async function addMember(ctx: AppContext, key: string, userId: string): Promise<void> {
+	await addMembers(ctx, key, [userId]);
+}
+
+/**
+ * プロジェクトに何人もまとめて個人として追加する（既に参加していれば何もしない）。
+ * 追加できない人が 1 人でもいれば、誰も追加しない
+ */
+export async function addMembers(ctx: AppContext, key: string, userIds: string[]): Promise<void> {
 	authorize(ctx.actor, 'project:manage');
 	const p = await requireProject(ctx, key);
-	const [u] = await ctx.db.select().from(user).where(eq(user.id, userId));
-	if (!u || u.disabledAt || u.role === 'admin') {
+	const ids = [...new Set(userIds)];
+	if (ids.length === 0) throw new AppError('validation', '追加するユーザーを選んでください');
+	const found = await ctx.db
+		.select({ disabledAt: user.disabledAt, role: user.role })
+		.from(user)
+		.where(inList(user.id, ids));
+	if (found.length !== ids.length || found.some((u) => u.disabledAt || u.role === 'admin')) {
 		throw new AppError(
 			'validation',
 			'追加できないユーザーです（管理者は全プロジェクトに参加済みです）'
 		);
 	}
-	// チーム経由で入っていれば、個人としても追加した印を立てる（チームから外れても残る）
+	// チーム経由で入っていれば、個人としても追加した印を立てる（チームから外れても残る）。
+	// 人数によらず変数を増やさないよう、user から選んで入れる
 	await ctx.db
 		.insert(projectMember)
-		.values({ projectId: p.id, userId, direct: true })
+		.select(
+			ctx.db
+				.select({
+					projectId: sql<string>`${p.id}`.as('project_id'),
+					userId: user.id,
+					direct: sql<boolean>`1`.as('direct')
+				})
+				.from(user)
+				.where(inList(user.id, ids))
+		)
 		.onConflictDoUpdate({
 			target: [projectMember.projectId, projectMember.userId],
 			set: { direct: true }

@@ -2,7 +2,7 @@ import { redirect } from '@sveltejs/kit';
 import { appContext } from '#lib/server/context.ts';
 import { handleAction, handleLoad } from '#lib/server/errors.ts';
 import {
-	addTeamMember,
+	addTeamMembers,
 	deleteTeam,
 	getTeamDetail,
 	removeTeamMember,
@@ -28,10 +28,10 @@ export const actions: Actions = {
 			redirect(303, '/admin/teams');
 		});
 	},
-	addMember: async ({ request, locals, params }) => {
-		const id = String((await request.formData()).get('id') ?? '');
+	addMembers: async ({ request, locals, params }) => {
+		const ids = (await request.formData()).getAll('id').map(String);
 		return handleAction(async () => {
-			await addTeamMember(appContext(locals), params.id, id);
+			await addTeamMembers(appContext(locals), params.id, ids);
 		});
 	},
 	removeMember: async ({ request, locals, params }) => {

@@ -2301,8 +2301,11 @@ test('チームでプロジェクトに参加させ、チームから外すと�
 	await page.getByRole('button', { name: 'チームを作成' }).click();
 	await expect(page).toHaveURL(/\/admin\/teams\/[^/]+$/);
 	await expect(page.getByRole('heading', { name: 'E2E チーム' })).toBeVisible();
-	await page.getByLabel('追加するユーザー').selectOption({ label: '開発 花子（メンバー）' });
-	await page.getByRole('button', { name: '追加', exact: true }).click();
+	await page
+		.getByRole('group', { name: '追加するユーザー' })
+		.getByRole('checkbox', { name: /開発 花子/ })
+		.check();
+	await page.getByRole('button', { name: '1 人を追加' }).click();
 	await expect(page.getByRole('heading', { name: 'メンバー（1 名）' })).toBeVisible();
 	const teamUrl = page.url();
 

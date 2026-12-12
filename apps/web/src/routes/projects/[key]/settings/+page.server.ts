@@ -30,7 +30,7 @@ import {
 	updateStatus
 } from '#lib/server/services/issue-fields.ts';
 import {
-	addMember,
+	addMembers,
 	removeMember,
 	requireProject,
 	setProjectArchived,
@@ -71,7 +71,14 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		const viaTeam = new Set(members.filter((m) => !m.direct).map((m) => m.id));
 		const candidates = users
 			.filter((u) => !u.disabledAt && u.role !== 'admin' && !direct.has(u.id))
-			.map((u) => ({ id: u.id, name: u.name, role: u.role, viaTeam: viaTeam.has(u.id) }));
+			.map((u) => ({
+				id: u.id,
+				name: u.name,
+				email: u.email,
+				role: u.role,
+				note: viaTeam.has(u.id) ? 'チーム経由で参加中' : undefined
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 		const teamIds = new Set(projectTeams.map((t) => t.id));
 		return {
 			members,
@@ -148,10 +155,10 @@ export const actions: Actions = {
 			await setProjectArchived(appContext(locals), params.key, archived);
 		});
 	},
-	addMember: async ({ request, locals, params }) => {
-		const id = await idOf(request);
+	addMembers: async ({ request, locals, params }) => {
+		const ids = (await request.formData()).getAll('id').map(String);
 		return handleAction(async () => {
-			await addMember(appContext(locals), params.key, id);
+			await addMembers(appContext(locals), params.key, ids);
 		});
 	},
 	removeMember: async ({ request, locals, params }) => {

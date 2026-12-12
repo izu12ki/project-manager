@@ -7,6 +7,7 @@ import { issue, projectMember, user } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import {
 	addMember,
+	addMembers,
 	assertWritable,
 	assignableUsersQuery,
 	createProject,
@@ -161,6 +162,34 @@ describe('projects', () => {
 		await expect(updateProject(ctx, 'ACME2', { ...input, color: 'purple' })).rejects.toMatchObject({
 			code: 'validation'
 		});
+	});
+
+	it('参加者をまとめて追加できる。追加できない人が 1 人でもいれば誰も追加しない', async () => {
+		await seedProject(db, { key: 'ACME', members: [member] });
+		const ctx = ctxOf(base, admin);
+		const disabled = await seedUser(db, 'member');
+		await db.update(user).set({ disabledAt: new Date() }).where(eq(user.id, disabled.id));
+		for (const ids of [[guest.id, admin.id], [guest.id, disabled.id], [guest.id, 'nobody'], []]) {
+			await expect(addMembers(ctx, 'ACME', ids)).rejects.toMatchObject({ code: 'validation' });
+		}
+		expect((await listMembers(ctx, 'ACME')).map((m) => m.id)).toEqual([member.id]);
+
+		// 既に参加している人・同じ人が重なっていても、まとめて追加できる
+		await addMembers(ctx, 'ACME', [guest.id, outsider.id, member.id, guest.id]);
+		expect((await listMembers(ctx, 'ACME')).map((m) => m.id).sort()).toEqual(
+			[member.id, guest.id, outsider.id].sort()
+		);
+		await expect(addMembers(ctxOf(base, member), 'ACME', [outsider.id])).rejects.toMatchObject({
+			code: 'forbidden'
+		});
+	});
+
+	it('参加者を一度に 120 人追加できる（D1 の変数の上限に触れない）', async () => {
+		await seedProject(db, { key: 'ACME' });
+		const many: string[] = [];
+		for (let i = 0; i < 120; i++) many.push((await seedUser(db, 'guest')).id);
+		await addMembers(ctxOf(base, admin), 'ACME', many);
+		expect(await listMembers(ctxOf(base, admin), 'ACME')).toHaveLength(120);
 	});
 
 	it('参加者の追加・削除。削除するとそのプロジェクトの担当が外れる', async () => {

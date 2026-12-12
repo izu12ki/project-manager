@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { enhance } from '#lib/forms.ts';
+	import AddUsersForm from '#lib/components/AddUsersForm.svelte';
 	import ConfirmAction from '#lib/components/ConfirmAction.svelte';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import RolePill from '#lib/components/RolePill.svelte';
-	import { ROLE_LABEL, colorFor } from '#lib/labels.ts';
+	import { colorFor } from '#lib/labels.ts';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -96,23 +97,7 @@
 			{/each}
 		</ul>
 		{#if data.candidates.length > 0}
-			<form
-				method="POST"
-				action="?/addMember"
-				use:enhance
-				class="grid items-end gap-3"
-				style="grid-template-columns: minmax(0, 1fr) auto"
-			>
-				<div class="field">
-					<label class="label" for="add-member">追加するユーザー</label>
-					<select class="select" id="add-member" name="id">
-						{#each data.candidates as u (u.id)}
-							<option value={u.id}>{u.name}（{ROLE_LABEL[u.role]}）</option>
-						{/each}
-					</select>
-				</div>
-				<button type="submit" class="btn btn-outline">追加</button>
-			</form>
+			<AddUsersForm action="?/addMembers" candidates={data.candidates} />
 		{/if}
 	</div>
 

@@ -1,11 +1,21 @@
-import { and, asc, desc, eq, isNull, sql, type SQLWrapper } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { inList, insertChunks } from '../db/limits';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
 import { authorize, type Role } from '../authz';
 import type { AppContext, BaseContext } from '../context';
 import type { DB } from '../db';
-import { invitation, invitationProject, project, projectMember, user } from '../db/schema';
+import {
+	invitation,
+	invitationProject,
+	invitationTeam,
+	project,
+	projectMember,
+	projectTeam,
+	team,
+	teamMember,
+	user
+} from '../db/schema';
 import { AppError, isUniqueViolation } from '../errors';
 import { mailFailureReason, type MailMessage } from '../mailer';
 import { invitationMail } from '../mailer/templates';
@@ -16,11 +26,15 @@ import { byProjectId, type ProjectCond } from './project-access';
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const INVALID_INVITE = '招待リンクが無効か、期限切れです。管理者に再発行を依頼してください';
+const NO_PROJECT_OR_TEAM_LEFT =
+	'この招待の参加プロジェクトとチームがなくなりました。招待を取り消して、招待し直してください';
+const NO_PROJECT_OR_TEAM = '参加プロジェクトかチームを選択してください';
 
 const CreateInput = v.object({
 	email: EmailSchema,
 	role: v.picklist(['admin', 'member', 'guest', 'viewer'], 'ロールを選択してください'),
 	projectIds: v.optional(v.array(v.string()), []),
+	teamIds: v.optional(v.array(v.string()), []),
 	name: v.optional(v.union([v.literal(''), NameSchema]), '')
 });
 
@@ -34,9 +48,20 @@ export function invitationProjectsQuery(db: DB, invitationIds: string[] | SQLWra
 		.orderBy(asc(project.name));
 }
 
-type InvitationProjectRow = { invitationId: string; id: string; name: string };
+/** 招待（ID の配列か副問い合わせで絞る）の入るチームの行（名前順）。batch にも入れられる */
+export function invitationTeamsQuery(db: DB, invitationIds: string[] | SQLWrapper) {
+	return db
+		.select({ invitationId: invitationTeam.invitationId, id: team.id, name: team.name })
+		.from(invitationTeam)
+		.innerJoin(team, eq(team.id, invitationTeam.teamId))
+		.where(inList(invitationTeam.invitationId, invitationIds))
+		.orderBy(asc(team.name));
+}
 
-function groupByInvitation(rows: InvitationProjectRow[]) {
+/** invitationProjectsQuery・invitationTeamsQuery の行 */
+type InvitationRefRow = { invitationId: string; id: string; name: string };
+
+function groupByInvitation(rows: InvitationRefRow[]) {
 	const map = new Map<string, { id: string; name: string }[]>();
 	for (const { invitationId, id, name } of rows) {
 		map.set(invitationId, [...(map.get(invitationId) ?? []), { id, name }]);
@@ -44,10 +69,63 @@ function groupByInvitation(rows: InvitationProjectRow[]) {
 	return map;
 }
 
-/** 招待ごとの参加プロジェクト（名前順） */
-async function projectsOf(db: DB, invitationIds: string[]) {
-	if (invitationIds.length === 0) return new Map<string, { id: string; name: string }[]>();
-	return groupByInvitation(await invitationProjectsQuery(db, invitationIds));
+/** 招待ごとの参加プロジェクトと入るチーム（どちらも名前順） */
+async function refsOf(ctx: AppContext, invitationIds: string[]) {
+	if (invitationIds.length === 0) {
+		return { projects: groupByInvitation([]), teams: groupByInvitation([]) };
+	}
+	const [projects, teams] = await ctx.readBatch([
+		invitationProjectsQuery(ctx.db, invitationIds),
+		invitationTeamsQuery(ctx.db, invitationIds)
+	]);
+	return { projects: groupByInvitation(projects), teams: groupByInvitation(teams) };
+}
+
+/** rows に、引き継ぐ招待（招待ごとの行）にあってまだないものを足す */
+function withInherited(
+	rows: { id: string; name: string }[],
+	from: Map<string, { id: string; name: string }[]>
+) {
+	const merged = [...rows];
+	for (const r of [...from.values()].flat()) {
+		if (!merged.some((m) => m.id === r.id)) merged.push(r);
+	}
+	return merged;
+}
+
+/** 重複を除いた名前順の名前 */
+function uniqueNames(rows: { name: string }[]): string[] {
+	return [...new Set(rows.map((r) => r.name))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * 招待を受けると参加するプロジェクトの名前（直接選んだもの ∪ 選んだチームが入っているもの。重複なし・名前順）。
+ * 招待された本人に見せるもの（メール・招待を受ける画面）なので、チーム名は出さない
+ */
+async function projectNamesOf(db: DB, invitationId: string): Promise<string[]> {
+	const rows = await db
+		.select({ name: project.name })
+		.from(project)
+		.where(
+			or(
+				inList(
+					project.id,
+					db
+						.select({ id: invitationProject.projectId })
+						.from(invitationProject)
+						.where(eq(invitationProject.invitationId, invitationId))
+				),
+				inList(
+					project.id,
+					db
+						.select({ id: projectTeam.projectId })
+						.from(invitationTeam)
+						.innerJoin(projectTeam, eq(projectTeam.teamId, invitationTeam.teamId))
+						.where(eq(invitationTeam.invitationId, invitationId))
+				)
+			)
+		);
+	return uniqueNames(rows);
 }
 
 export async function createInvitation(
@@ -58,22 +136,26 @@ export async function createInvitation(
 	authorize(ctx.actor, 'user:manage');
 	const data = parse(CreateInput, input);
 	const projectIds = [...new Set(data.projectIds.filter(Boolean))];
-	if (data.role !== 'admin' && projectIds.length === 0) {
-		throw new AppError('validation', '参加プロジェクトを選択してください', {
-			projectIds: ['参加プロジェクトを選択してください']
-		});
+	const teamIds = [...new Set(data.teamIds.filter(Boolean))];
+	if (data.role !== 'admin' && projectIds.length === 0 && teamIds.length === 0) {
+		throw new AppError('validation', NO_PROJECT_OR_TEAM, { projectIds: [NO_PROJECT_OR_TEAM] });
 	}
-	const projects =
-		projectIds.length === 0
-			? []
-			: await ctx.db
-					.select({ id: project.id, name: project.name })
-					.from(project)
-					.where(inList(project.id, projectIds))
-					.orderBy(asc(project.name));
-	if (projects.length !== projectIds.length) {
+	// 空の一覧で絞ると常に偽になり、表は読まない（inList）
+	const [projectRows, teamRows] = await ctx.readBatch([
+		ctx.db
+			.select({ id: project.id, name: project.name })
+			.from(project)
+			.where(inList(project.id, projectIds)),
+		ctx.db.select({ id: team.id, name: team.name }).from(team).where(inList(team.id, teamIds))
+	]);
+	if (projectRows.length !== projectIds.length) {
 		throw new AppError('validation', 'プロジェクトが見つかりません', {
 			projectIds: ['プロジェクトが見つかりません']
+		});
+	}
+	if (teamRows.length !== teamIds.length) {
+		throw new AppError('validation', 'チームが見つかりません', {
+			teamIds: ['チームが見つかりません']
 		});
 	}
 	const [existing] = await ctx.db
@@ -84,7 +166,7 @@ export async function createInvitation(
 		throw new AppError('conflict', 'このメールアドレスのユーザーは既に登録されています');
 
 	// 同じメールの未承諾の招待は、新しいリンク 1 つにまとめる（古いリンクは使えなくなる）。
-	// 期限内の招待の参加プロジェクトは引き継ぎ、別のプロジェクトから招待しても前に招待された
+	// 期限内の招待の参加プロジェクトとチームは引き継ぎ、別のプロジェクトから招待しても前に招待された
 	// プロジェクトに入れるようにする。ロールは新しい招待のもの。名前も、指定がなければ引き継ぐ
 	const pending = await ctx.db
 		.select({ id: invitation.id, expiresAt: invitation.expiresAt, name: invitation.name })
@@ -93,10 +175,24 @@ export async function createInvitation(
 	const livePending = pending.filter((p) => p.expiresAt.getTime() >= Date.now());
 	const live = livePending.map((p) => p.id);
 	const name = data.name || livePending.find((p) => p.name)?.name || null;
-	for (const p of [...(await projectsOf(ctx.db, live)).values()].flat()) {
-		if (!projects.some((q) => q.id === p.id)) projects.push(p);
-	}
-	projects.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+	const inherited = await refsOf(ctx, live);
+	const projects = withInherited(projectRows, inherited.projects);
+	const teams = withInherited(teamRows, inherited.teams);
+	// メールに出すプロジェクトの名前（受ける画面の projectNamesOf と同じもの）。チームを選んでいなければ問い合わせない
+	// （ユーザーの取り込みは 1 リクエストで何人も招待するので、1 人あたりの問い合わせを増やさない。backlog-users.ts の IMPORT_CHUNK）
+	const teamProjects =
+		teams.length === 0
+			? []
+			: await ctx.db
+					.select({ name: project.name })
+					.from(projectTeam)
+					.innerJoin(project, eq(project.id, projectTeam.projectId))
+					.where(
+						inList(
+							projectTeam.teamId,
+							teams.map((t) => t.id)
+						)
+					);
 
 	const token = randomToken();
 	const id = uuidv7();
@@ -116,7 +212,11 @@ export async function createInvitation(
 		...insertChunks(
 			invitationProject,
 			projects.map((p) => ({ invitationId: id, projectId: p.id }))
-		).map((part) => ctx.db.insert(invitationProject).values(part))
+		).map((part) => ctx.db.insert(invitationProject).values(part)),
+		...insertChunks(
+			invitationTeam,
+			teams.map((t) => ({ invitationId: id, teamId: t.id }))
+		).map((part) => ctx.db.insert(invitationTeam).values(part))
 	]);
 
 	const url = `${ctx.baseUrl}/invite/${token}`;
@@ -125,7 +225,7 @@ export async function createInvitation(
 		...invitationMail({
 			url,
 			inviterName: ctx.actor.name,
-			projectNames: projects.map((p) => p.name)
+			projectNames: uniqueNames([...projects, ...teamProjects])
 		})
 	};
 	// sendMail: false のときは送らずに返す（まとめて招待するときは呼び出し側が間隔を空けて送る）。
@@ -158,13 +258,21 @@ export async function reissueInvitation(
 ): Promise<{ url: string }> {
 	authorize(ctx.actor, 'user:manage');
 	const row = await findPending(ctx, invitationId);
-	const projects = (await projectsOf(ctx.db, [row.id])).get(row.id) ?? [];
+	// 期限切れの招待は createInvitation で引き継がれないので、参加プロジェクトとチームをここで渡す
+	const refs = await refsOf(ctx, [row.id]);
+	const projectIds = (refs.projects.get(row.id) ?? []).map((p) => p.id);
+	const teamIds = (refs.teams.get(row.id) ?? []).map((t) => t.id);
+	// 選んでいたチームを消した招待は空になる。再発行の画面には選ぶ欄がないので、作り直しを案内する
+	if (row.role !== 'admin' && projectIds.length === 0 && teamIds.length === 0) {
+		throw new AppError('validation', NO_PROJECT_OR_TEAM_LEFT);
+	}
 	const { url } = await createInvitation(
 		ctx,
 		{
 			email: row.email,
 			role: row.role,
-			projectIds: projects.map((p) => p.id),
+			projectIds,
+			teamIds,
 			name: row.name ?? ''
 		},
 		{ sendMail: false }
@@ -183,8 +291,34 @@ export interface PendingInvitation {
 	email: string;
 	role: Role;
 	projects: { id: string; name: string }[];
+	/** 受け入れたときに入るチーム（名前順）。管理者だけが見る */
+	teams: { id: string; name: string }[];
 	expiresAt: Date;
 	expired: boolean;
+}
+
+/**
+ * 招待を受け入れるとそのプロジェクトに参加するか（参加プロジェクトに選んだか、選んだチームがそのプロジェクトに入っている）。
+ * invitation を読む文の条件に使う
+ */
+export function joinsProject(db: DB, of: ProjectCond): SQL {
+	return or(
+		inList(
+			invitation.id,
+			db
+				.select({ id: invitationProject.invitationId })
+				.from(invitationProject)
+				.where(of(invitationProject.projectId))
+		),
+		inList(
+			invitation.id,
+			db
+				.select({ id: invitationTeam.invitationId })
+				.from(projectTeam)
+				.innerJoin(invitationTeam, eq(invitationTeam.teamId, projectTeam.teamId))
+				.where(of(projectTeam.projectId))
+		)
+	)!;
 }
 
 /** 受諾されていない招待（新しい順）。of を渡すと、そのプロジェクトに参加する招待に限る。batch にも入れられる */
@@ -197,33 +331,23 @@ export function pendingInvitationsQuery(db: DB, of?: ProjectCond) {
 			expiresAt: invitation.expiresAt
 		})
 		.from(invitation)
-		.where(
-			and(
-				isNull(invitation.acceptedAt),
-				of
-					? inList(
-							invitation.id,
-							db
-								.select({ id: invitationProject.invitationId })
-								.from(invitationProject)
-								.where(of(invitationProject.projectId))
-						)
-					: undefined
-			)
-		)
+		.where(and(isNull(invitation.acceptedAt), of ? joinsProject(db, of) : undefined))
 		.orderBy(desc(invitation.createdAt));
 }
 
-/** pendingInvitationsQuery と invitationProjectsQuery の行から PendingInvitation を作る */
+/** pendingInvitationsQuery・invitationProjectsQuery・invitationTeamsQuery の行から PendingInvitation を作る */
 export function toPendingInvitations(
 	rows: Awaited<ReturnType<typeof pendingInvitationsQuery>>,
-	projectRows: InvitationProjectRow[]
+	projectRows: InvitationRefRow[],
+	teamRows: InvitationRefRow[]
 ): PendingInvitation[] {
 	const projects = groupByInvitation(projectRows);
+	const teams = groupByInvitation(teamRows);
 	const now = Date.now();
 	return rows.map((r) => ({
 		...r,
 		projects: projects.get(r.id) ?? [],
+		teams: teams.get(r.id) ?? [],
 		expired: r.expiresAt.getTime() < now
 	}));
 }
@@ -238,10 +362,12 @@ export async function listPendingInvitations(
 		filter.projectId ? byProjectId(filter.projectId) : undefined
 	);
 	const ids = rows.map((r) => r.id);
-	return toPendingInvitations(
-		rows,
-		ids.length === 0 ? [] : await invitationProjectsQuery(ctx.db, ids)
-	);
+	if (ids.length === 0) return [];
+	const [projectRows, teamRows] = await ctx.readBatch([
+		invitationProjectsQuery(ctx.db, ids),
+		invitationTeamsQuery(ctx.db, ids)
+	]);
+	return toPendingInvitations(rows, projectRows, teamRows);
 }
 
 async function findValidByToken(db: DB, token: string) {
@@ -256,11 +382,10 @@ async function findValidByToken(db: DB, token: string) {
 export async function getInvitationByToken(db: DB, token: string) {
 	const row = await findValidByToken(db, token);
 	if (!row) return null;
-	const projects = (await projectsOf(db, [row.id])).get(row.id) ?? [];
 	return {
 		email: row.email,
 		role: row.role,
-		projectNames: projects.map((p) => p.name),
+		projectNames: await projectNamesOf(db, row.id),
 		name: row.name
 	};
 }
@@ -297,18 +422,47 @@ export async function acceptInvitation(
 		role: inv.role,
 		passwordHash
 	});
+	// チーム経由の参加を先に入れ、直接選んだプロジェクトは後から direct を真にする（両方で選ばれたプロジェクトは個人の参加になる）。
+	// 受ける前に消されたチームは invitation_team の行も消えているので、何もしない
 	try {
 		await base.db.batch([
 			...statements,
-			base.db.insert(projectMember).select(
+			base.db.insert(teamMember).select(
 				base.db
-					.select({
-						projectId: invitationProject.projectId,
-						userId: sql<string>`${userId}`.as('userId')
-					})
-					.from(invitationProject)
-					.where(eq(invitationProject.invitationId, inv.id))
-			)
+					.select({ teamId: invitationTeam.teamId, userId: sql<string>`${userId}`.as('user_id') })
+					.from(invitationTeam)
+					.where(eq(invitationTeam.invitationId, inv.id))
+			),
+			base.db
+				.insert(projectMember)
+				.select(
+					base.db
+						.select({
+							projectId: projectTeam.projectId,
+							userId: sql<string>`${userId}`.as('user_id'),
+							direct: sql<boolean>`0`.as('direct')
+						})
+						.from(invitationTeam)
+						.innerJoin(projectTeam, eq(projectTeam.teamId, invitationTeam.teamId))
+						.where(eq(invitationTeam.invitationId, inv.id))
+				)
+				.onConflictDoNothing(),
+			base.db
+				.insert(projectMember)
+				.select(
+					base.db
+						.select({
+							projectId: invitationProject.projectId,
+							userId: sql<string>`${userId}`.as('user_id'),
+							direct: sql<boolean>`1`.as('direct')
+						})
+						.from(invitationProject)
+						.where(eq(invitationProject.invitationId, inv.id))
+				)
+				.onConflictDoUpdate({
+					target: [projectMember.projectId, projectMember.userId],
+					set: { direct: true }
+				})
 		]);
 	} catch (e) {
 		await base.db.update(invitation).set({ acceptedAt: null }).where(eq(invitation.id, inv.id));

@@ -12,7 +12,8 @@
 		LogOut,
 		Settings,
 		Smile,
-		Users
+		Users,
+		UsersRound
 	} from '@lucide/svelte';
 	import { ROLE_LABEL, colorFor } from '#lib/labels.ts';
 	import { getUnreadCount } from '#lib/notifications.remote.ts';
@@ -184,6 +185,13 @@
 					aria-current={path.startsWith('/admin/users') ? 'page' : undefined}
 				>
 					<Users size={16} class="muted-icon" />ユーザー
+				</a>
+				<a
+					href="/admin/teams"
+					class="item row"
+					aria-current={path.startsWith('/admin/teams') ? 'page' : undefined}
+				>
+					<UsersRound size={16} class="muted-icon" />チーム
 				</a>
 				<a
 					href="/admin/settings"

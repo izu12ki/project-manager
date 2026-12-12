@@ -9,6 +9,7 @@ import {
 } from '../test-utils';
 import { createInvitation, listPendingInvitations } from './invitations';
 import { listProjects } from './projects';
+import { addProjectTeam, createTeam } from './teams';
 import { getUserAdminRows } from './user-admin';
 import { listUsers } from './users';
 
@@ -21,9 +22,12 @@ describe('getUserAdminRows', () => {
 		const { id: acmeId } = await seedProject(db, { key: 'ACME', members: [member] });
 		await seedProject(db, { key: 'OLD', name: 'Old', archived: true });
 		const ctx = ctxOf(base, admin);
+		const { id: dev } = await createTeam(ctx, { name: '開発' });
+		const { id: sales } = await createTeam(ctx, { name: '営業' });
+		await addProjectTeam(ctx, 'ACME', dev);
 		await createInvitation(
 			ctx,
-			{ email: 'new@example.com', role: 'guest', projectIds: [acmeId] },
+			{ email: 'new@example.com', role: 'guest', projectIds: [acmeId], teamIds: [dev] },
 			{ sendMail: false }
 		);
 		await createInvitation(ctx, { email: 'boss@example.com', role: 'admin' }, { sendMail: false });
@@ -34,12 +38,20 @@ describe('getUserAdminRows', () => {
 		expect(rows).toEqual({
 			users: await listUsers(ctx),
 			invitations: await listPendingInvitations(ctx),
-			projects: (await listProjects(ctx)).filter((p) => !p.archivedAt)
+			projects: (await listProjects(ctx)).filter((p) => !p.archivedAt),
+			teams: [
+				{ id: sales, name: '営業', projectKeys: [] },
+				{ id: dev, name: '開発', projectKeys: ['ACME'] }
+			]
 		});
 		const projectsByEmail = Object.fromEntries(
 			rows.invitations.map((i) => [i.email, i.projects.map((p) => p.name)])
 		);
 		expect(projectsByEmail).toEqual({ 'boss@example.com': [], 'new@example.com': ['Acme'] });
+		const teamsByEmail = Object.fromEntries(
+			rows.invitations.map((i) => [i.email, i.teams.map((t) => t.name)])
+		);
+		expect(teamsByEmail).toEqual({ 'boss@example.com': [], 'new@example.com': ['開発'] });
 		expect(rows.projects.map((p) => p.key)).toEqual(['ACME']);
 		await expect(getUserAdminRows(ctxOf(base, member))).rejects.toMatchObject({
 			code: 'forbidden'

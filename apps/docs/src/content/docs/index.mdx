@@ -60,6 +60,9 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 	<Card title="顧客ゲスト・閲覧者" icon="padlock">
 		顧客を「ゲスト」として招待し、参加しているプロジェクトだけを見せます。ゲストは課題の起票・編集とコメントができます（削除はできません）。見せるだけの相手は「閲覧者」として招待すると、起票・編集・コメント・添付が一切できません（[権限](/reference/permissions/)）。
 	</Card>
+	<Card title="チーム" icon="star">
+		ユーザーを名前の付いたチームにまとめ、チームごとプロジェクトに参加させます。チームに人を足す・外すと、そのチームが入っているプロジェクトの参加者も変わります。個人として追加した人は、チームから外れても残ります（[権限](/reference/permissions/)）。
+	</Card>
 	<Card title="通知" icon="information">
 		担当の割り当て、ステータスの変更、コメント、`@` メンションをアプリ内で通知します。担当の割り当てとメンションはメールでも知らせます。
 	</Card>

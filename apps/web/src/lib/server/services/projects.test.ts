@@ -1,12 +1,13 @@
 import type { Client, InArgs } from '@libsql/client';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { issue, user } from '../db/schema';
+import { issue, projectMember, user } from '../db/schema';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import {
 	addMember,
+	addMembers,
 	assertWritable,
 	assignableUsersQuery,
 	createProject,
@@ -21,6 +22,13 @@ import {
 } from './projects';
 import { listIssueTypes, listStatuses } from './issue-fields';
 import { byProjectId } from './project-access';
+import {
+	addProjectTeam,
+	addTeamMember,
+	createTeam,
+	removeProjectTeam,
+	removeTeamMember
+} from './teams';
 
 describe('projects', () => {
 	let db: DB;
@@ -156,6 +164,34 @@ describe('projects', () => {
 		});
 	});
 
+	it('参加者をまとめて追加できる。追加できない人が 1 人でもいれば誰も追加しない', async () => {
+		await seedProject(db, { key: 'ACME', members: [member] });
+		const ctx = ctxOf(base, admin);
+		const disabled = await seedUser(db, 'member');
+		await db.update(user).set({ disabledAt: new Date() }).where(eq(user.id, disabled.id));
+		for (const ids of [[guest.id, admin.id], [guest.id, disabled.id], [guest.id, 'nobody'], []]) {
+			await expect(addMembers(ctx, 'ACME', ids)).rejects.toMatchObject({ code: 'validation' });
+		}
+		expect((await listMembers(ctx, 'ACME')).map((m) => m.id)).toEqual([member.id]);
+
+		// 既に参加している人・同じ人が重なっていても、まとめて追加できる
+		await addMembers(ctx, 'ACME', [guest.id, outsider.id, member.id, guest.id]);
+		expect((await listMembers(ctx, 'ACME')).map((m) => m.id).sort()).toEqual(
+			[member.id, guest.id, outsider.id].sort()
+		);
+		await expect(addMembers(ctxOf(base, member), 'ACME', [outsider.id])).rejects.toMatchObject({
+			code: 'forbidden'
+		});
+	});
+
+	it('参加者を一度に 120 人追加できる（D1 の変数の上限に触れない）', async () => {
+		await seedProject(db, { key: 'ACME' });
+		const many: string[] = [];
+		for (let i = 0; i < 120; i++) many.push((await seedUser(db, 'guest')).id);
+		await addMembers(ctxOf(base, admin), 'ACME', many);
+		expect(await listMembers(ctxOf(base, admin), 'ACME')).toHaveLength(120);
+	});
+
 	it('参加者の追加・削除。削除するとそのプロジェクトの担当が外れる', async () => {
 		const { id } = await seedProject(db, { key: 'ACME', members: [member] });
 		await addMember(ctxOf(base, admin), 'ACME', guest.id);
@@ -180,6 +216,53 @@ describe('projects', () => {
 		expect((await listMembers(ctxOf(base, admin), 'ACME')).map((m) => m.id)).toEqual([member.id]);
 		const [i] = await db.select().from(issue).where(eq(issue.id, 'i1'));
 		expect(i.assigneeIds).toEqual([member.id]);
+	});
+
+	describe('チーム経由の参加', () => {
+		let projectId: string;
+		let teamId: string;
+		/** member の ACME の参加の行（なければ undefined） */
+		const memberRow = async () =>
+			(
+				await db
+					.select({ direct: projectMember.direct })
+					.from(projectMember)
+					.where(and(eq(projectMember.projectId, projectId), eq(projectMember.userId, member.id)))
+			)[0];
+
+		beforeEach(async () => {
+			({ id: projectId } = await seedProject(db, { key: 'ACME' }));
+			({ id: teamId } = await createTeam(ctxOf(base, admin), { name: '開発' }));
+			await addTeamMember(ctxOf(base, admin), teamId, member.id);
+			await addProjectTeam(ctxOf(base, admin), 'ACME', teamId);
+		});
+
+		it('チーム経由でも入っている人を個人として外すと、参加は残る', async () => {
+			await addMember(ctxOf(base, admin), 'ACME', member.id);
+			expect(await memberRow()).toEqual({ direct: true });
+			await removeMember(ctxOf(base, admin), 'ACME', member.id);
+			expect(await memberRow()).toEqual({ direct: false });
+			// チーム経由でだけになったので、チームから外すと参加も外れる
+			await removeTeamMember(ctxOf(base, admin), teamId, member.id);
+			expect(await memberRow()).toBeUndefined();
+		});
+
+		it('チーム経由でだけ入っている人は個人として外せない', async () => {
+			await expect(removeMember(ctxOf(base, admin), 'ACME', member.id)).rejects.toMatchObject({
+				code: 'validation',
+				message:
+					'チーム経由で参加しているので、個人としては外せません。チームから外すか、このプロジェクトからチームを外してください'
+			});
+			expect(await memberRow()).toEqual({ direct: false });
+		});
+
+		it('チーム経由で入っている人を個人として追加すると、チームを外しても残る', async () => {
+			expect(await memberRow()).toEqual({ direct: false });
+			await addMember(ctxOf(base, admin), 'ACME', member.id);
+			expect(await memberRow()).toEqual({ direct: true });
+			await removeProjectTeam(ctxOf(base, admin), 'ACME', teamId);
+			expect(await memberRow()).toEqual({ direct: true });
+		});
 	});
 
 	it('担当者候補は参加者（ゲスト含む）と admin。無効化ユーザーは除く', async () => {

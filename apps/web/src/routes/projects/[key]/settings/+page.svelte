@@ -20,6 +20,8 @@
 		Tag
 	} from '@lucide/svelte';
 	import { PROJECT_STATUS_MAX, STATUS_MAX_MESSAGE } from '#lib/board-limits.ts';
+	import AddUsersForm from '#lib/components/AddUsersForm.svelte';
+	import CheckListForm from '#lib/components/CheckListForm.svelte';
 	import ColorPicker from '#lib/components/ColorPicker.svelte';
 	import ConfirmAction from '#lib/components/ConfirmAction.svelte';
 	import FormAlert from '#lib/components/FormAlert.svelte';
@@ -27,6 +29,7 @@
 	import ProjectIcon from '#lib/components/ProjectIcon.svelte';
 	import RolePill from '#lib/components/RolePill.svelte';
 	import { FIXED_STATUSES, ROLE_LABEL, colorFor, colorVar } from '#lib/labels.ts';
+	import { leaversOfTeam, memberSources } from '#lib/teams.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import type { PageProps } from './$types';
 	import BacklogIssueImport from './BacklogIssueImport.svelte';
@@ -34,6 +37,16 @@
 	import WebhookSettings from './WebhookSettings.svelte';
 
 	let { data, form }: PageProps = $props();
+
+	/** 参加者ごとの出どころ（個人で追加したか・どのチーム経由か） */
+	const sources = $derived(memberSources(data.members, data.memberTeams, data.projectTeams));
+
+	function sourceLabel(s: { direct: boolean; teamNames: string[] } | undefined) {
+		if (!s) return '';
+		if (s.teamNames.length === 0) return s.direct ? '個人' : '';
+		const teams = s.teamNames.join('、');
+		return s.direct ? `個人・チーム: ${teams}` : `チーム: ${teams}`;
+	}
 
 	// 招待はメールの送信を待ってから応答するので、送信中はボタンで作成中と知らせ、前の招待リンクは隠す
 	let inviting = $state(false);
@@ -220,46 +233,113 @@
 				{data.members.length} 名が参加しています。管理者は全プロジェクトに参加しています。
 			</p>
 		</div>
-		<ul class="list">
-			{#each data.members as m (m.id)}
-				<li class="member">
-					<span class="avatar" style:--c={colorFor(m.name)}>{m.name[0]}</span>
-					<div class="grid min-w-0" style="line-height: 1.3">
-						<span class="font-medium">{m.name}</span>
-						<span class="truncate text-[0.8125rem] text-muted-foreground">{m.email}</span>
-					</div>
-					<RolePill role={m.role} />
-					<ConfirmAction
-						action="?/removeMember"
-						fields={{ id: m.id }}
-						title="参加者の削除"
-						description={`${m.name} さんをこのプロジェクトから外してよろしいですか？\n担当している課題は未割当になります。`}
-						confirmLabel="外す"
-					>
-						{#snippet trigger()}外す{/snippet}
-					</ConfirmAction>
-				</li>
-			{/each}
-		</ul>
-		{#if data.candidates.length > 0}
-			<form
-				method="POST"
-				action="?/addMember"
-				use:enhance
-				class="grid items-end gap-3"
-				style="grid-template-columns: minmax(0, 1fr) auto"
-			>
-				<div class="field">
-					<label class="label" for="add-member">追加するユーザー</label>
-					<select class="select" id="add-member" name="id">
-						{#each data.candidates as u (u.id)}
-							<option value={u.id}>{u.name}（{ROLE_LABEL[u.role]}）</option>
-						{/each}
-					</select>
-				</div>
-				<button type="submit" class="btn btn-outline">追加</button>
-			</form>
-		{/if}
+		<div class="grid gap-2">
+			<h3 class="section-title">チーム</h3>
+			{#if data.projectTeams.length === 0}
+				<p class="hint">
+					入っているチームはありません。チームを追加すると、そのメンバーがまとめて参加します
+				</p>
+			{:else}
+				<ul class="list">
+					{#each data.projectTeams as t (t.id)}
+						{@const leavers = leaversOfTeam(t.id, data.members, data.memberTeams)}
+						<li class="team">
+							<span class="min-w-0 flex-1 truncate font-medium">{t.name}</span>
+							<span class="text-[0.8125rem] text-muted-foreground tabular-nums">
+								{t.memberCount} 名
+							</span>
+							{#if leavers.length > 0}
+								<ConfirmAction
+									action="?/removeTeam"
+									fields={{ id: t.id }}
+									title="チームを外す"
+									description={`次の人がこのプロジェクトから外れます: ${leavers.join('、')}\n担当している課題は未割当になります。`}
+									confirmLabel="外す"
+								>
+									{#snippet trigger()}外す{/snippet}
+								</ConfirmAction>
+							{:else}
+								<!-- 外れる人がいない（個人でも追加されている・別のチームでも入っている）ので確認しない -->
+								<form method="POST" action="?/removeTeam" use:enhance style="display: contents">
+									<input type="hidden" name="id" value={t.id} />
+									<button type="submit" class="btn btn-outline btn-sm">外す</button>
+								</form>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if data.teamCandidates.length > 0}
+				<CheckListForm
+					action="?/addTeams"
+					legend="追加するチーム"
+					unit="チーム"
+					items={data.teamCandidates}
+					searchTexts={(t) => [t.name]}
+					searchPlaceholder="チーム名で絞り込む"
+				>
+					{#snippet row(t)}
+						<span class="min-w-0 flex-1 truncate font-medium">{t.name}</span>
+					{/snippet}
+				</CheckListForm>
+			{:else if !data.hasTeams}
+				<p class="hint">
+					チームは<a href="/admin/teams" class="underline">管理の「チーム」</a>で作成します
+				</p>
+			{/if}
+		</div>
+
+		<div class="grid gap-2">
+			<h3 class="section-title">ユーザー</h3>
+			<ul class="list">
+				{#each data.members as m (m.id)}
+					{@const source = sources.get(m.id)}
+					{@const teamNames = source?.teamNames.join('、') ?? ''}
+					<li class="member">
+						<span class="avatar" style:--c={colorFor(m.name)}>{m.name[0]}</span>
+						<div class="grid min-w-0" style="line-height: 1.3">
+							<span class="font-medium">{m.name}</span>
+							<span class="truncate text-[0.8125rem] text-muted-foreground">{m.email}</span>
+						</div>
+						<span class="source text-[0.8125rem] text-muted-foreground">{sourceLabel(source)}</span>
+						<RolePill role={m.role} />
+						{#if source && !source.direct && source.teamNames.length > 0}
+							<button
+								type="button"
+								class="btn btn-outline btn-sm"
+								disabled
+								title={`${teamNames} から参加しています。チームから外すか、このプロジェクトからチームを外してください`}
+							>
+								外す
+							</button>
+						{:else if source && source.teamNames.length > 0}
+							<ConfirmAction
+								action="?/removeMember"
+								fields={{ id: m.id }}
+								title="個人としての追加を外す"
+								description={`${m.name} さんの個人としての追加を外します。${teamNames} 経由で参加を続けます。`}
+								confirmLabel="外す"
+							>
+								{#snippet trigger()}外す{/snippet}
+							</ConfirmAction>
+						{:else}
+							<ConfirmAction
+								action="?/removeMember"
+								fields={{ id: m.id }}
+								title="参加者の削除"
+								description={`${m.name} さんをこのプロジェクトから外してよろしいですか？\n担当している課題は未割当になります。`}
+								confirmLabel="外す"
+							>
+								{#snippet trigger()}外す{/snippet}
+							</ConfirmAction>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if data.candidates.length > 0}
+				<AddUsersForm action="?/addMembers" candidates={data.candidates} />
+			{/if}
+		</div>
 	</div>
 
 	<div class="card">
@@ -302,9 +382,15 @@
 			<div class="grid">
 				<div class="pb-1 text-[0.8125rem] font-medium text-muted-foreground">招待中</div>
 				{#each data.invitations as inv (inv.id)}
+					{@const teamNames = inv.teams
+						.filter((t) => data.projectTeams.some((pt) => pt.id === t.id))
+						.map((t) => t.name)}
 					<div class="invite">
 						<Mail size={16} class="shrink-0 text-muted-foreground" />
 						<span class="min-w-40 flex-1 truncate">{inv.email}</span>
+						{#if teamNames.length > 0}<span class="text-[0.8125rem] text-muted-foreground">
+								チーム: {teamNames.join('、')}
+							</span>{/if}
 						{#if inv.expired}<span class="pill pill-urgent">期限切れ</span>{/if}
 						<form method="POST" action="?/reissue" use:enhance>
 							<input type="hidden" name="id" value={inv.id} />
@@ -776,13 +862,39 @@
 		padding: 0;
 		list-style: none;
 	}
-	.member {
-		display: grid;
-		grid-template-columns: 32px minmax(0, 1fr) auto auto;
+	.section-title {
+		margin: 0;
+		font-size: 0.875rem;
+		font-weight: 600;
+	}
+	.team {
+		display: flex;
 		align-items: center;
 		gap: 12px;
 		padding: 10px 0;
 		border-bottom: 1px solid var(--border);
+	}
+	.member {
+		display: grid;
+		grid-template-columns: 32px minmax(0, 1fr) auto auto auto;
+		align-items: center;
+		gap: 12px;
+		padding: 10px 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.source {
+		max-width: 16rem;
+	}
+	/* 狭い画面では、出どころを名前の下の行に回す */
+	@media (max-width: 560px) {
+		.member {
+			grid-template-columns: 32px minmax(0, 1fr) auto auto;
+		}
+		.source {
+			grid-column: 2 / -1;
+			grid-row: 2;
+			max-width: none;
+		}
 	}
 	.option-row {
 		display: flex;

@@ -1,5 +1,6 @@
-import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, not, sql, type SQL } from 'drizzle-orm';
 import { cachedRead } from '../db/cached-read';
+import { inList } from '../db/limits';
 import { union } from 'drizzle-orm/sqlite-core';
 import { uuidv7 } from 'uuidv7';
 import * as v from 'valibot';
@@ -8,11 +9,12 @@ import type { AppContext } from '../context';
 import type { DB } from '../db';
 import { COLORS } from '#lib/labels.ts';
 import { PROJECT_KEY_PATTERN, PROJECT_KEY_RULE } from '#lib/project-key.ts';
-import { issue, project, projectMember, user } from '../db/schema';
+import { project, projectMember, user } from '../db/schema';
 import { AppError } from '../errors';
 import { parse } from '../validation';
 import { defaultFieldInserts } from './issue-fields';
 import { byProjectId, type ProjectCond } from './project-access';
+import { teamPathExists } from './team-path';
 
 export type ProjectRow = typeof project.$inferSelect;
 
@@ -201,7 +203,13 @@ export async function setProjectArchived(
 /** プロジェクトの参加者（名前順）。batch にも入れられる */
 export function membersQuery(db: DB, of: ProjectCond) {
 	return db
-		.select({ id: user.id, name: user.name, email: user.email, role: user.role })
+		.select({
+			id: user.id,
+			name: user.name,
+			email: user.email,
+			role: user.role,
+			direct: projectMember.direct
+		})
 		.from(projectMember)
 		.innerJoin(user, eq(user.id, projectMember.userId))
 		.where(of(projectMember.projectId))
@@ -214,36 +222,67 @@ export async function listMembers(ctx: AppContext, key: string) {
 }
 
 export async function addMember(ctx: AppContext, key: string, userId: string): Promise<void> {
+	await addMembers(ctx, key, [userId]);
+}
+
+/**
+ * プロジェクトに何人もまとめて個人として追加する（既に参加していれば何もしない）。
+ * 追加できない人が 1 人でもいれば、誰も追加しない
+ */
+export async function addMembers(ctx: AppContext, key: string, userIds: string[]): Promise<void> {
 	authorize(ctx.actor, 'project:manage');
 	const p = await requireProject(ctx, key);
-	const [u] = await ctx.db.select().from(user).where(eq(user.id, userId));
-	if (!u || u.disabledAt || u.role === 'admin') {
+	const ids = [...new Set(userIds)];
+	if (ids.length === 0) throw new AppError('validation', '追加するユーザーを選んでください');
+	const found = await ctx.db
+		.select({ disabledAt: user.disabledAt, role: user.role })
+		.from(user)
+		.where(inList(user.id, ids));
+	if (found.length !== ids.length || found.some((u) => u.disabledAt || u.role === 'admin')) {
 		throw new AppError(
 			'validation',
 			'追加できないユーザーです（管理者は全プロジェクトに参加済みです）'
 		);
 	}
-	await ctx.db.insert(projectMember).values({ projectId: p.id, userId }).onConflictDoNothing();
+	// チーム経由で入っていれば、個人としても追加した印を立てる（チームから外れても残る）。
+	// 人数によらず変数を増やさないよう、user から選んで入れる
+	await ctx.db
+		.insert(projectMember)
+		.select(
+			ctx.db
+				.select({
+					projectId: sql<string>`${p.id}`.as('project_id'),
+					userId: user.id,
+					direct: sql<boolean>`1`.as('direct')
+				})
+				.from(user)
+				.where(inList(user.id, ids))
+		)
+		.onConflictDoUpdate({
+			target: [projectMember.projectId, projectMember.userId],
+			set: { direct: true }
+		});
 }
 
 export async function removeMember(ctx: AppContext, key: string, userId: string): Promise<void> {
 	authorize(ctx.actor, 'project:manage');
 	const p = await requireProject(ctx, key);
+	const row = and(eq(projectMember.projectId, p.id), eq(projectMember.userId, userId));
+	const [m] = await ctx.db
+		.select({ direct: projectMember.direct, viaTeam: sql`${teamPathExists()}`.mapWith(Boolean) })
+		.from(projectMember)
+		.where(row);
+	if (m && !m.direct && m.viaTeam) {
+		throw new AppError(
+			'validation',
+			'チーム経由で参加しているので、個人としては外せません。チームから外すか、このプロジェクトからチームを外してください'
+		);
+	}
+	// チーム経由でも入っていれば、個人として追加した印だけを外す（参加は残る）。そうでなければ行を消す。
+	// 担当から外す処理は project_member_unassign トリガーが行う
 	await ctx.db.batch([
-		ctx.db
-			.delete(projectMember)
-			.where(and(eq(projectMember.projectId, p.id), eq(projectMember.userId, userId))),
-		ctx.db
-			.update(issue)
-			.set({
-				assigneeIds: sql`(select json_group_array(value) from json_each(${issue.assigneeIds}) where value != ${userId})`
-			})
-			.where(
-				and(
-					eq(issue.projectId, p.id),
-					sql`exists (select 1 from json_each(${issue.assigneeIds}) where value = ${userId})`
-				)
-			)
+		ctx.db.update(projectMember).set({ direct: false }).where(and(row, teamPathExists())),
+		ctx.db.delete(projectMember).where(and(row, not(teamPathExists())))
 	]);
 }
 

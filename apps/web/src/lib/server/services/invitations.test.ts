@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MAIL_PLAN_RESTRICTED } from '#lib/mail.ts';
 import type { Actor } from '../authz';
 import type { DB } from '../db';
-import { invitation, invitationProject, projectMember, user } from '../db/schema';
+import { invitation, invitationProject, projectMember, teamMember, user } from '../db/schema';
 import { sha256Hex } from '../tokens';
 import { createTestBase, createTestDb, ctxOf, seedProject, seedUser } from '../test-utils';
 import {
@@ -14,6 +14,7 @@ import {
 	reissueInvitation,
 	revokeInvitation
 } from './invitations';
+import { addProjectTeam, createTeam, deleteTeam } from './teams';
 
 const tokenOf = (url: string) => url.split('/invite/')[1];
 /** ブラウザで作る鍵（16 進 64 文字）の代わり */
@@ -405,5 +406,194 @@ describe('invitations', () => {
 		const list = await listPendingInvitations(ctx, { projectId });
 		expect(list.map((i) => i.email)).toEqual(['g@example.com']);
 		expect(list[0]).toMatchObject({ projects: [{ id: projectId, name: 'Acme' }], expired: false });
+	});
+
+	describe('チーム', () => {
+		let betaId: string;
+		/** BETA と ACME に入っているチーム */
+		let teamId: string;
+
+		beforeEach(async () => {
+			({ id: betaId } = await seedProject(db, { key: 'BETA', name: 'Beta' }));
+			({ id: teamId } = await createTeam(ctxOf(base, admin), { name: '開発チーム' }));
+			await addProjectTeam(ctxOf(base, admin), 'BETA', teamId);
+		});
+
+		async function accept(url: string, email: string) {
+			await acceptInvitation(base, { token: tokenOf(url), name: 'T', passwordKey: KEY });
+			const [u] = await db.select().from(user).where(eq(user.email, email));
+			const projects = await db
+				.select({ projectId: projectMember.projectId, direct: projectMember.direct })
+				.from(projectMember)
+				.where(eq(projectMember.userId, u.id));
+			const teams = await db
+				.select({ teamId: teamMember.teamId })
+				.from(teamMember)
+				.where(eq(teamMember.userId, u.id));
+			return {
+				projects: projects.sort((a, b) => a.projectId.localeCompare(b.projectId)),
+				teams: teams.map((t) => t.teamId).sort()
+			};
+		}
+		const byId = (rows: { projectId: string; direct: boolean }[]) =>
+			rows.sort((a, b) => a.projectId.localeCompare(b.projectId));
+
+		it('チームを選んで招待すると、受け入れたときにチームに入り、チームのプロジェクトに参加する', async () => {
+			await addProjectTeam(ctxOf(base, admin), 'ACME', teamId);
+			const { url } = await createInvitation(ctxOf(base, admin), {
+				email: 't@example.com',
+				role: 'member',
+				teamIds: [teamId]
+			});
+			expect(await accept(url, 't@example.com')).toEqual({
+				projects: byId([
+					{ projectId, direct: false },
+					{ projectId: betaId, direct: false }
+				]),
+				teams: [teamId]
+			});
+		});
+
+		it('プロジェクトとチームの両方で同じプロジェクトを選ぶと、direct は真', async () => {
+			await addProjectTeam(ctxOf(base, admin), 'ACME', teamId);
+			const { url } = await createInvitation(ctxOf(base, admin), {
+				email: 't@example.com',
+				role: 'member',
+				projectIds: [projectId],
+				teamIds: [teamId]
+			});
+			expect((await accept(url, 't@example.com')).projects).toEqual(
+				byId([
+					{ projectId, direct: true },
+					{ projectId: betaId, direct: false }
+				])
+			);
+		});
+
+		it('管理者以外はプロジェクトかチームのどちらかが要る', async () => {
+			const ctx = ctxOf(base, admin);
+			for (const role of ['guest', 'member', 'viewer']) {
+				await expect(
+					createInvitation(ctx, { email: 'g@example.com', role, projectIds: [], teamIds: [] })
+				).rejects.toMatchObject({
+					code: 'validation',
+					message: '参加プロジェクトかチームを選択してください',
+					fields: { projectIds: ['参加プロジェクトかチームを選択してください'] }
+				});
+			}
+			await expect(
+				createInvitation(ctx, { email: 'g@example.com', role: 'guest', teamIds: ['nope'] })
+			).rejects.toMatchObject({
+				code: 'validation',
+				message: 'チームが見つかりません',
+				fields: { teamIds: ['チームが見つかりません'] }
+			});
+			// チームだけなら通る
+			await createInvitation(ctx, { email: 'g@example.com', role: 'guest', teamIds: [teamId] });
+			expect((await listPendingInvitations(ctx)).map((i) => i.email)).toEqual(['g@example.com']);
+		});
+
+		it('メールと受け入れ画面にはチームのプロジェクト名が出て、チーム名は出ない', async () => {
+			const ctx = ctxOf(base, admin);
+			await addProjectTeam(ctx, 'ACME', teamId);
+			await seedProject(db, { key: 'GAMMA', name: 'Gamma' });
+			const { url } = await createInvitation(ctx, {
+				email: 't@example.com',
+				role: 'member',
+				projectIds: [projectId],
+				teamIds: [teamId]
+			});
+			// Acme は直接もチーム経由でも選ばれているが 1 回だけ。チームの入っていない Gamma は出ない
+			expect(base.sent[0].subject).toContain('「Acme」「Beta」に招待されました');
+			expect(base.sent[0].text).toContain('「Acme」「Beta」に招待されました');
+			expect(`${base.sent[0].subject}\n${base.sent[0].text}`).not.toContain('開発チーム');
+			const shown = await getInvitationByToken(db, tokenOf(url));
+			expect(shown?.projectNames).toEqual(['Acme', 'Beta']);
+			expect(JSON.stringify(shown)).not.toContain('開発チーム');
+		});
+
+		it('未承諾の招待をまとめるときと再発行で、チームを引き継ぐ', async () => {
+			const ctx = ctxOf(base, admin);
+			const { id: other } = await createTeam(ctx, { name: '営業チーム' });
+			await createInvitation(ctx, { email: 't@example.com', role: 'member', teamIds: [teamId] });
+			await createInvitation(ctx, {
+				email: 't@example.com',
+				role: 'member',
+				projectIds: [projectId],
+				teamIds: [other]
+			});
+			const [merged] = await listPendingInvitations(ctx);
+			expect(merged.teams).toEqual([
+				{ id: other, name: '営業チーム' },
+				{ id: teamId, name: '開発チーム' }
+			]);
+
+			// 期限切れの招待は、まとめる処理では引き継がれない。再発行は自分のチームを渡す
+			await db.update(invitation).set({ expiresAt: new Date(Date.now() - 1000) });
+			const { url } = await reissueInvitation(ctx, merged.id);
+			const [reissued] = await listPendingInvitations(ctx);
+			expect(reissued.teams).toEqual(merged.teams);
+			expect(reissued.projects).toEqual([{ id: projectId, name: 'Acme' }]);
+			expect(await accept(url, 't@example.com')).toEqual({
+				projects: byId([
+					{ projectId, direct: true },
+					{ projectId: betaId, direct: false }
+				]),
+				teams: [teamId, other].sort()
+			});
+		});
+
+		it('チームしか選んでいない招待のチームを消すと、再発行は専用のメッセージで断る', async () => {
+			const ctx = ctxOf(base, admin);
+			await createInvitation(ctx, { email: 't@example.com', role: 'member', teamIds: [teamId] });
+			const [pending] = await listPendingInvitations(ctx);
+			await deleteTeam(ctx, teamId);
+			await expect(reissueInvitation(ctx, pending.id)).rejects.toMatchObject({
+				code: 'validation',
+				message:
+					'この招待の参加プロジェクトとチームがなくなりました。招待を取り消して、招待し直してください'
+			});
+		});
+
+		it('受ける前にチームを消しても受け入れられる', async () => {
+			const ctx = ctxOf(base, admin);
+			const { url } = await createInvitation(ctx, {
+				email: 't@example.com',
+				role: 'member',
+				projectIds: [projectId],
+				teamIds: [teamId]
+			});
+			await deleteTeam(ctx, teamId);
+			expect((await listPendingInvitations(ctx))[0].teams).toEqual([]);
+			expect((await getInvitationByToken(db, tokenOf(url)))?.projectNames).toEqual(['Acme']);
+			expect(await accept(url, 't@example.com')).toEqual({
+				projects: [{ projectId, direct: true }],
+				teams: []
+			});
+		});
+
+		it('プロジェクトの招待中の一覧に、チーム経由で入る招待も出る', async () => {
+			const ctx = ctxOf(base, admin);
+			await addProjectTeam(ctx, 'ACME', teamId);
+			await createInvitation(ctx, { email: 'team@example.com', role: 'guest', teamIds: [teamId] });
+			await createInvitation(ctx, {
+				email: 'both@example.com',
+				role: 'guest',
+				projectIds: [projectId],
+				teamIds: [teamId]
+			});
+			await createInvitation(ctx, {
+				email: 'beta@example.com',
+				role: 'guest',
+				projectIds: [betaId]
+			});
+
+			const list = await listPendingInvitations(ctx, { projectId });
+			list.sort((a, b) => a.email.localeCompare(b.email));
+			expect(list.map((i) => [i.email, i.projects.map((p) => p.name), i.teams])).toEqual([
+				['both@example.com', ['Acme'], [{ id: teamId, name: '開発チーム' }]],
+				['team@example.com', [], [{ id: teamId, name: '開発チーム' }]]
+			]);
+		});
 	});
 });

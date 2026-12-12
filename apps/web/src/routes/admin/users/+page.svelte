@@ -79,17 +79,37 @@
 						{/each}
 					</select>
 				</div>
-				<div class="field">
-					<span class="label" id="invite-project-label">参加プロジェクト</span>
-					<MultiSelect
-						id="invite-project"
-						name="projectIds"
-						options={data.projects.map((p) => ({ value: p.id, label: p.name }))}
-						aria-describedby="invite-project-hint"
-					/>
-					<p class="hint" id="invite-project-hint">
-						複数選択可。管理者は選ばなくても全プロジェクトを見られます
-					</p>
+				<div class="grid content-start gap-3">
+					<div class="field">
+						<span class="label" id="invite-project-label">参加プロジェクト</span>
+						<MultiSelect
+							id="invite-project"
+							name="projectIds"
+							options={data.projects.map((p) => ({ value: p.id, label: p.name }))}
+							aria-describedby="invite-project-hint"
+						/>
+						<p class="hint" id="invite-project-hint">
+							複数選択可。管理者は選ばなくても全プロジェクトを見られます
+						</p>
+					</div>
+					{#if data.teams.length > 0}
+						<div class="field">
+							<span class="label" id="invite-team-label">チーム</span>
+							<MultiSelect
+								id="invite-team"
+								name="teamIds"
+								options={data.teams.map((t) => ({
+									value: t.id,
+									label:
+										t.projectKeys.length > 0 ? `${t.name}（${t.projectKeys.join('、')}）` : t.name
+								}))}
+								aria-describedby="invite-team-hint"
+							/>
+							<p class="hint" id="invite-team-hint">
+								複数選択可。チームが入っているプロジェクトに参加します
+							</p>
+						</div>
+					{/if}
 				</div>
 			</div>
 			<div>
@@ -209,6 +229,9 @@
 						<RolePill role={inv.role} />
 						{#if inv.projects.length > 0}<span class="text-[0.8125rem] text-muted-foreground">
 								{inv.projects.map((p) => p.name).join('、')}
+							</span>{/if}
+						{#if inv.teams.length > 0}<span class="text-[0.8125rem] text-muted-foreground">
+								チーム: {inv.teams.map((t) => t.name).join('、')}
 							</span>{/if}
 						{#if inv.expired}<span class="pill pill-urgent">期限切れ</span>{/if}
 						<span class="text-xs text-muted-foreground tabular-nums">

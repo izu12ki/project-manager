@@ -112,6 +112,19 @@ describe('migrations', () => {
 		]);
 	});
 
+	it('teams: 既存の参加は個人として追加した扱いになる', async () => {
+		const client = createClient({ url: ':memory:' });
+		const sql = await applyBefore(client, '_teams');
+		await client.executeMultiple(`
+			INSERT INTO user (id, name, email) VALUES ('u1', 'u1', 'u1@example.com');
+			INSERT INTO project (id, key, name) VALUES ('p1', 'ACME', 'ACME');
+			INSERT INTO project_member (project_id, user_id) VALUES ('p1', 'u1');
+		`);
+		await client.executeMultiple(sql);
+		const { rows } = await client.execute('SELECT project_id, user_id, direct FROM project_member');
+		expect(rows.map((r) => ({ ...r }))).toEqual([{ project_id: 'p1', user_id: 'u1', direct: 1 }]);
+	});
+
 	it('board_idx: issue_board_idx を (project_id, status, position, number, deleted_at) にする', async () => {
 		const client = createClient({ url: ':memory:' });
 		await client.executeMultiple(await applyBefore(client, '_board_idx'));

@@ -30,7 +30,7 @@ import {
 	updateStatus
 } from '#lib/server/services/issue-fields.ts';
 import {
-	addMember,
+	addMembers,
 	removeMember,
 	requireProject,
 	setProjectArchived,
@@ -38,6 +38,7 @@ import {
 } from '#lib/server/services/projects.ts';
 import { removeProjectIconImage, setProjectIconImage } from '#lib/server/services/project-icons.ts';
 import { getProjectSettingsRows } from '#lib/server/services/project-settings.ts';
+import { addProjectTeams, removeProjectTeam } from '#lib/server/services/teams.ts';
 import {
 	createWebhook,
 	deleteWebhook,
@@ -60,15 +61,33 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 			categories,
 			milestones,
 			customFields,
-			webhooks
+			webhooks,
+			projectTeams,
+			memberTeams,
+			allTeams
 		} = await getProjectSettingsRows(ctx, params.key);
-		const memberIds = new Set(members.map((m) => m.id));
-		const candidates = users.filter(
-			(u) => !u.disabledAt && u.role !== 'admin' && !memberIds.has(u.id)
-		);
+		// 個人として追加できる人。チーム経由でだけ参加している人も選べる（個人としても追加すると、チームから外れても残る）
+		const direct = new Set(members.filter((m) => m.direct).map((m) => m.id));
+		const viaTeam = new Set(members.filter((m) => !m.direct).map((m) => m.id));
+		const candidates = users
+			.filter((u) => !u.disabledAt && u.role !== 'admin' && !direct.has(u.id))
+			.map((u) => ({
+				id: u.id,
+				name: u.name,
+				email: u.email,
+				role: u.role,
+				note: viaTeam.has(u.id) ? 'チーム経由で参加中' : undefined
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+		const teamIds = new Set(projectTeams.map((t) => t.id));
 		return {
 			members,
 			candidates,
+			projectTeams,
+			memberTeams,
+			/** 追加できるチーム（まだ入っていないもの） */
+			teamCandidates: allTeams.filter((t) => !teamIds.has(t.id)),
+			hasTeams: allTeams.length > 0,
 			invitations,
 			issueTypes,
 			categories,
@@ -136,16 +155,28 @@ export const actions: Actions = {
 			await setProjectArchived(appContext(locals), params.key, archived);
 		});
 	},
-	addMember: async ({ request, locals, params }) => {
-		const id = await idOf(request);
+	addMembers: async ({ request, locals, params }) => {
+		const ids = (await request.formData()).getAll('id').map(String);
 		return handleAction(async () => {
-			await addMember(appContext(locals), params.key, id);
+			await addMembers(appContext(locals), params.key, ids);
 		});
 	},
 	removeMember: async ({ request, locals, params }) => {
 		const id = await idOf(request);
 		return handleAction(async () => {
 			await removeMember(appContext(locals), params.key, id);
+		});
+	},
+	addTeams: async ({ request, locals, params }) => {
+		const ids = (await request.formData()).getAll('id').map(String);
+		return handleAction(async () => {
+			await addProjectTeams(appContext(locals), params.key, ids);
+		});
+	},
+	removeTeam: async ({ request, locals, params }) => {
+		const id = await idOf(request);
+		return handleAction(async () => {
+			await removeProjectTeam(appContext(locals), params.key, id);
 		});
 	},
 	inviteGuest: async ({ request, locals, params }) => {

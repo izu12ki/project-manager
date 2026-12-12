@@ -2277,3 +2277,80 @@ test('本文の変更履歴は開いたときに差分を取り寄せる', async
 	await expect(details.locator('.row.add', { hasText: '差分の確認' })).toBeVisible();
 	expect(diffRequests).toBe(1);
 });
+
+// チームに入れたユーザーが、チームを入れたプロジェクトに参加し、チームから外すと見えなくなる。
+// main-flow が作った管理者（admin@example.com）とメンバー（開発 花子。パスワードは reset-password-1）を使う
+test('チームでプロジェクトに参加させ、チームから外すと見えなくなる', async ({
+	browser,
+	baseURL
+}) => {
+	const adminContext = await browser.newContext({ baseURL });
+	const page = await adminContext.newPage();
+	await login(page, 'admin@example.com');
+
+	// プロジェクトとチームを作り、メンバーをチームに入れる
+	await page.goto('/admin/projects/new');
+	await page.getByLabel('キー').fill('TEAMS');
+	await page.getByLabel('プロジェクト名').fill('チーム経由の参加');
+	await page.getByRole('button', { name: '作成' }).click();
+	await expect(page).toHaveURL(/\/projects\/TEAMS$/);
+
+	await page.goto('/admin/teams');
+	await expect(page.getByText('チームはまだありません')).toBeVisible();
+	await page.getByLabel('チーム名').fill('E2E チーム');
+	await page.getByRole('button', { name: 'チームを作成' }).click();
+	await expect(page).toHaveURL(/\/admin\/teams\/[^/]+$/);
+	await expect(page.getByRole('heading', { name: 'E2E チーム' })).toBeVisible();
+	// 名前の空白を抜いて絞り込んでも見つかる
+	const addUsers = page.getByRole('group', { name: '追加するユーザー' });
+	await addUsers.getByRole('searchbox').fill('開発花子');
+	await expect(addUsers.getByRole('checkbox')).toHaveCount(1);
+	await addUsers.getByRole('checkbox', { name: /開発 花子/ }).check();
+	await page.getByRole('button', { name: '1 人を追加' }).click();
+	await expect(page.getByRole('heading', { name: 'メンバー（1 名）' })).toBeVisible();
+	const teamUrl = page.url();
+
+	// プロジェクトの設定でチームを入れると、参加者に「チーム: E2E チーム」と出る
+	await page.goto('/projects/TEAMS/settings');
+	await page
+		.getByRole('group', { name: '追加するチーム' })
+		.getByRole('checkbox', { name: 'E2E チーム' })
+		.check();
+	await page.getByRole('button', { name: '1 チームを追加' }).click();
+	const memberRow = page.locator('li.member').filter({ hasText: '開発 花子' });
+	await expect(memberRow).toContainText('チーム: E2E チーム');
+
+	// 別のブラウザでメンバーがログインすると、サイドバーに出て開ける
+	const memberContext = await browser.newContext({ baseURL });
+	const memberPage = await memberContext.newPage();
+	await login(memberPage, 'member@example.com', 'reset-password-1');
+	await memberPage
+		.locator('aside')
+		.getByRole('link', { name: /チーム経由の参加/ })
+		.click();
+	await expect(memberPage).toHaveURL(/\/projects\/TEAMS$/);
+	await expect(memberPage.getByRole('heading', { name: 'チーム経由の参加' })).toBeVisible();
+
+	// 管理者がチームから外す。確認にプロジェクト名が出る
+	await page.goto(teamUrl);
+	await page
+		.getByRole('listitem')
+		.filter({ hasText: '開発 花子' })
+		.getByRole('button', { name: '外す' })
+		.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toContainText('開発 花子 さんは次のプロジェクトから外れます');
+	await expect(dialog).toContainText('チーム経由の参加');
+	await dialog.getByRole('button', { name: '外す' }).click();
+	await expect(page.getByRole('heading', { name: 'メンバー（0 名）' })).toBeVisible();
+
+	// メンバーはもうプロジェクトを開けない
+	await memberPage.goto('/projects/TEAMS');
+	await expect(memberPage.getByRole('heading', { name: '404' })).toBeVisible();
+	await expect(
+		memberPage.locator('aside').getByRole('link', { name: /チーム経由の参加/ })
+	).toHaveCount(0);
+
+	await memberContext.close();
+	await adminContext.close();
+});

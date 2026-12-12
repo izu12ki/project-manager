@@ -97,6 +97,7 @@ import {
 import { assertWritable, forgetProject, requireProject, type ProjectRow } from './projects';
 import { clearOwnWatchUnread } from './watch-unread';
 import { assignableUsersRead, toAssignable, type AssignableUser } from './assignable-cache';
+import { issueNamer, issueTypesRead } from './issue-names';
 
 const STALE = '並び順が古くなっています。画面を再読み込みしてください';
 
@@ -131,13 +132,11 @@ const categoriesJson = sql<string>`(select json_group_array(json_object('id', ${
 	from ${category} where ${category.id} in (select value from json_each(${issue.categoryIds})))`;
 
 /**
- * 一覧の画面用の、担当者・カテゴリーの名前だけの配列（並び順は assigneesJson・categoriesJson と同じ）。
+ * 一覧の画面（自分の課題・ウォッチ中）用の、担当者の名前だけの配列（並び順は assigneesJson と同じ）。
  * 画面は ID を使わないので、ID の分だけ画面へ渡すデータを小さくする
  */
 const assigneeNamesJson = sql<string>`(select json_group_array(${user.name} order by j.key)
 	from json_each(${issue.assigneeIds}) as j join ${user} on ${user.id} = j.value)`;
-const categoryNamesJson = sql<string>`(select json_group_array(${category.name} order by ${category.createdAt}, ${category.id})
-	from ${category} where ${category.id} in (select value from json_each(${issue.categoryIds})))`;
 
 // batch に入れても列名が重ならないよう、join した表の列と式には別名を付ける（D1 の batch は同じ名前の列をまとめてしまう）
 const shownColumns = {
@@ -155,9 +154,9 @@ const shownColumns = {
 	updatedAt: issue.updatedAt
 };
 /**
- * 一覧の画面（課題一覧・自分の課題）で表示する列。表示しない列も読むと、D1 の結果の解釈・
+ * 一覧の画面（自分の課題・ウォッチ中）で表示する列。表示しない列も読むと、D1 の結果の解釈・
  * JSON の列の変換・画面へ渡すデータの書き出しが行数の分だけ増えるので、表示に要る列だけにする。
- * 課題の ID も読まない。カテゴリーは課題一覧だけが表示するので、issueListViewQuery で足す
+ * 課題の ID も読まない。課題一覧は名前を ID のまま読む（issueListViewQuery）
  */
 const listViewColumns = {
 	...shownColumns,
@@ -238,11 +237,32 @@ export function issueListQuery(db: DB, where: SQL | undefined, order: SQL[]) {
 }
 
 /**
- * 課題一覧の画面の select。issueListQuery より列が少ない（listViewColumns とカテゴリーの名前）。
- * 結果は toIssueListViewItems と、categoriesJson の JSON.parse で直す
+ * 課題一覧の画面の列。種別・マイルストーン・担当者・カテゴリーは ID のまま読み、名前は課題一覧（issue-list.ts）が
+ * 同じ batch で読むプロジェクトの一覧から issueNamer で付ける。課題ごとに名前の表を引くと、1 件あたり数行を読む
+ * （担当者 1 人で 3 行、カテゴリーは空でも 2 行）。親の番号だけは join で読む（子課題 1 件につき 1 行）
  */
+const listPageColumns = {
+	number: issue.number,
+	title: issue.title,
+	status: issue.status,
+	priority: issue.priority,
+	startDate: issue.startDate,
+	dueDate: issue.dueDate,
+	parentNumber: sql<number | null>`${parent.number}`.as('parent_number'),
+	createdAt: issue.createdAt,
+	updatedAt: issue.updatedAt,
+	typeId: issue.typeId,
+	milestoneId: issue.milestoneId,
+	assigneeIds: issue.assigneeIds,
+	categoryIds: issue.categoryIds
+};
+
+/** 課題一覧の画面の select（listPageColumns）。batch にも入れられる */
 export function issueListViewQuery(db: DB, where: SQL | undefined, order: SQL[]) {
-	return selectIssueListView(db, { categoriesJson: categoryNamesJson.as('categories_json') })
+	return db
+		.select(listPageColumns)
+		.from(issue)
+		.leftJoin(parent, eq(issue.parentId, parent.id))
 		.where(where)
 		.orderBy(...order);
 }
@@ -289,8 +309,7 @@ export function toIssueListItems<R extends { assigneesJson: string; categoriesJs
 }
 
 /**
- * selectIssueListView の行の担当者の JSON の列を assigneeNames に直す。
- * issueListViewQuery のカテゴリーの JSON の列（categoriesJson）は、課題一覧の側で直す
+ * selectIssueListView の行の担当者の JSON の列を assigneeNames に直す
  */
 export function toIssueListViewItems<R extends { assigneesJson: string }>(rows: R[]) {
 	return rows.map(({ assigneesJson, ...r }) => ({
@@ -588,16 +607,25 @@ export async function listBoard(
 				: unfilteredBoardCards(db, key),
 			filtered ? boardCountsQuery(db, of, filters, where) : unfilteredBoardCounts(db, key),
 			cachedByKey(milestonesQuery)(db, key),
-			boardTypesRead(db, key),
+			issueTypesRead(db, key),
 			boardCategoriesRead(db, key),
 			assignableUsersRead(db, key)
 		]);
 	checkProjectAccess(ctx, access);
-	const toCard = await boardCardNamer(db, rows, {
+	const names = await issueNamer(db, rows, {
 		types,
 		categories,
 		milestones,
 		users: toAssignable(assignable)
+	});
+	const toCard = (row: BoardCardRow): BoardCard => ({
+		id: row.id,
+		number: row.number,
+		title: row.title,
+		priority: row.priority,
+		dueDate: row.dueDate,
+		parentNumber: row.parentNumber,
+		...names(row)
 	});
 	const columns: Record<Status, BoardCard[]> = Object.fromEntries(
 		statuses.map((s) => [s.key, [] as BoardCard[]])
@@ -633,77 +661,15 @@ export function boardFilterConds(
 }
 
 /**
- * カードの名前に使う、プロジェクトの種別（テンプレートは読まない）とカテゴリー。カテゴリーは categoriesQuery と同じ並び
- * （作成日時・ID）にするが、文では並べ替えない（並べ替えた行も D1 の読み取りに数えられる）。並べ替えは boardCardNamer で行う
+ * カードの名前に使う、プロジェクトのカテゴリー。categoriesQuery と同じ並び（作成日時・ID）にするが、文では並べ替えない
+ * （並べ替えた行も D1 の読み取りに数えられる）。並べ替えは issueNamer（issue-names.ts）で行う
  */
-const boardTypesRead = cachedByKey((db, of) =>
-	db
-		.select({ id: issueType.id, name: issueType.name, color: issueType.color })
-		.from(issueType)
-		.where(of(issueType.projectId))
-);
 const boardCategoriesRead = cachedByKey((db, of) =>
 	db
 		.select({ id: category.id, name: category.name, createdAt: category.createdAt })
 		.from(category)
 		.where(of(category.projectId))
 );
-
-/**
- * カードの行に名前を付ける関数を返す。担当者は assigneeIds の順、カテゴリーはプロジェクトの並び。
- * 一覧にない ID（削除したカテゴリー・種別・マイルストーン、存在しないユーザー）は除く（null にする）。
- * 担当者候補（無効化されていない参加者と管理者）にいない担当者（無効化した人・参加していない元管理者）だけ、
- * ユーザーの表から読む。そういうカードを出すときだけ D1 への往復が 1 回増える
- */
-async function boardCardNamer(
-	db: DB,
-	rows: BoardCardRow[],
-	known: {
-		types: { id: string; name: string; color: ColorName }[];
-		categories: { id: string; name: string; createdAt: Date }[];
-		milestones: MilestoneRow[];
-		users: AssignableUser[];
-	}
-): Promise<(row: BoardCardRow) => BoardCard> {
-	const typeOf = new Map(known.types.map((t) => [t.id, t]));
-	const milestoneName = new Map(known.milestones.map((m) => [m.id, m.name]));
-	const userName = new Map(known.users.map((u) => [u.id, u.name]));
-	const categories = known.categories.toSorted(
-		(a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1)
-	);
-	// カテゴリーの並びの順位。カードごとにカテゴリーの一覧を見ると、カテゴリー数 × カード数の CPU 時間がかかる
-	// （カテゴリーの数に上限はない）。カードの持つ ID だけを順位で並べる
-	const categoryRank = new Map(categories.map((c, i) => [c.id, i]));
-	const unknown = [...new Set(rows.flatMap((r) => r.assigneeIds))].filter(
-		(id) => !userName.has(id)
-	);
-	if (unknown.length > 0) {
-		const found = await db
-			.select({ id: user.id, name: user.name })
-			.from(user)
-			.where(inList(user.id, unknown));
-		for (const u of found) userName.set(u.id, u.name);
-	}
-	return (row) => {
-		const type = row.typeId ? typeOf.get(row.typeId) : undefined;
-		return {
-			id: row.id,
-			number: row.number,
-			title: row.title,
-			typeName: type?.name ?? null,
-			typeColor: type?.color ?? null,
-			priority: row.priority,
-			dueDate: row.dueDate,
-			parentNumber: row.parentNumber,
-			milestoneName: (row.milestoneId ? milestoneName.get(row.milestoneId) : undefined) ?? null,
-			assigneeNames: row.assigneeIds.flatMap((id) => userName.get(id) ?? []),
-			categoryNames: [...new Set(row.categoryIds)]
-				.flatMap((id) => categoryRank.get(id) ?? [])
-				.sort((a, b) => a - b)
-				.map((i) => categories[i].name)
-		};
-	};
-}
 
 /**
  * 既定（BOARD_PAGE_SIZE）と違う列の上限を、ステータスの順に並べる（文の形を決めるので順を固定する）。

@@ -18,6 +18,7 @@ import {
 import {
 	createCategory,
 	createMilestone,
+	deleteCategory,
 	listCategories,
 	listIssueTypes,
 	listMilestones
@@ -38,6 +39,7 @@ import {
 	type IssueFilters
 } from './issues';
 import { ofProject } from './project-access';
+import { disableUser } from './users';
 import { listAssignableUsers, requireProject } from './projects';
 
 /** listIssues の列のうち、一覧の画面（getIssueListRows）では読まないもの */
@@ -332,6 +334,44 @@ describe('getIssueListRows', () => {
 		await updateIssue(as(member), 'ACME', 3, { status: 'todo' });
 		rows = await getIssueListRows(as(member), 'ACME', { statuses: ['open'] }, sort);
 		expect(rows.issues.map((i) => i.number)).toEqual([3, 2, 1]);
+	});
+
+	it('一覧の文は名前の表（user・category・issue_type・milestone）を読まない', async () => {
+		const { details } = await defaultPagePlan();
+		expect(details.filter((d) => /\b(user|category|issue_type|milestone)\b/.test(d))).toEqual([]);
+	});
+
+	it('無効にした担当者の名前も出す（追加の 1 往復）。候補で足りるときは 1 往復', async () => {
+		const sort: IssueSort = { key: 'number', order: 'desc' };
+		// beforeEach の課題 1 は担当者 [guest, member]
+		let before = roundTrips(db);
+		await getIssueListRows(as(member), 'ACME', {}, sort);
+		expect(roundTrips(db) - before).toBe(1);
+		await disableUser(as(admin), guest.id);
+		before = roundTrips(db);
+		const rows = await getIssueListRows(as(member), 'ACME', {}, sort);
+		expect(roundTrips(db) - before).toBe(2);
+		expect(rows.issues.find((i) => i.number === 1)?.assigneeNames).toEqual([
+			guest.name,
+			member.name
+		]);
+	});
+
+	it('存在しない担当者 ID と削除したカテゴリーは名前から除き、カテゴリーはプロジェクトの順に並べる', async () => {
+		await createCategory(as(admin), 'ACME', { name: 'C2' });
+		await createCategory(as(admin), 'ACME', { name: 'C3' });
+		// c1 は beforeEach の「ACME カテゴリー」
+		const [c1, c2, c3] = await listCategories(as(admin), 'ACME');
+		await createIssue(as(member), 'ACME', { title: 'X', categoryIds: [c3.id, c1.id, c2.id] });
+		await db
+			.update(issue)
+			.set({ assigneeIds: ['nope', member.id] })
+			.where(eq(issue.title, 'X'));
+		await deleteCategory(as(admin), 'ACME', c2.id);
+		const rows = await getIssueListRows(as(member), 'ACME', {}, { key: 'number', order: 'desc' });
+		const x = rows.issues.find((i) => i.title === 'X');
+		expect(x?.assigneeNames).toEqual([member.name]);
+		expect(x?.categoryNames).toEqual([c1.name, c3.name]);
 	});
 
 	/** 複数の値の絞り込みには単一値の listIssues の期待値がないので、番号と総数を直接確かめる */

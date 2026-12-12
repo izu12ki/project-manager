@@ -24,9 +24,9 @@ import {
 	parentByNumberQuery,
 	parentCandidatesQuery,
 	readsByPerson,
-	sortOrder,
-	toIssueListViewItems
+	sortOrder
 } from './issues';
+import { issueNamer, issueTypesRead } from './issue-names';
 import {
 	cachedByKey,
 	checkProjectAccess,
@@ -154,7 +154,7 @@ export async function getIssueListRows(
 	const offset = (page - 1) * ISSUE_PAGE_SIZE;
 	const filtered = !isDefaultListFilters(filters);
 	const where = filtered ? listFilterConds(key, ofProject(db, key), filters) : undefined;
-	const [access, issues, [{ total }], assignees, categories, milestones, deletedIssues] =
+	const [access, issues, [{ total }], assignees, categories, milestones, deletedIssues, types] =
 		await ctx.readBatch([
 			projectAccessRead(ctx, key),
 			filtered
@@ -168,16 +168,21 @@ export async function getIssueListRows(
 			assignableUsersRead(db, key),
 			categoriesOf(db, key),
 			milestonesOf(db, key),
-			deletedIssuesOf(db, key)
+			deletedIssuesOf(db, key),
+			issueTypesRead(db, key)
 		]);
+	const project = checkProjectAccess(ctx, access);
+	const assignable = toAssignable(assignees);
+	// 名前は同じ batch で読んだプロジェクトの一覧から付ける（課題ごとに名前の表を引かない。issues.ts の issueListViewQuery）
+	const names = await issueNamer(db, issues, { types, categories, milestones, users: assignable });
 	return {
-		project: checkProjectAccess(ctx, access),
-		issues: toIssueListViewItems(issues).map(({ categoriesJson, ...i }) => ({
+		project,
+		issues: issues.map(({ typeId, milestoneId, assigneeIds, categoryIds, ...i }) => ({
 			...i,
-			categoryNames: JSON.parse(categoriesJson) as string[]
+			...names({ typeId, milestoneId, assigneeIds, categoryIds })
 		})),
 		total,
-		assignees: toAssignable(assignees),
+		assignees: assignable,
 		categories,
 		milestones,
 		deletedIssues

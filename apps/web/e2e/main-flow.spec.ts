@@ -2432,8 +2432,9 @@ test('タイトル・本文の編集は保存せずに離れても、次に開�
 	await expect(page).not.toHaveURL(/\/issues\/1$/);
 	await page.goBack();
 	await expect(page).toHaveURL(/\/projects\/ACME\/issues\/1$/);
-	await expect(region).toBeHidden();
+	// 帯が出る（課題を読み終えた）後に、入力欄が開いていないことを確かめる
 	await expect(banner).toBeVisible();
+	await expect(region).toBeHidden();
 	await banner.getByRole('button', { name: '破棄する' }).click();
 	await expect(banner).toBeHidden();
 

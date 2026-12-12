@@ -369,10 +369,12 @@
 	});
 	/** 表示中の課題のバックアップ（帯に出す）。localStorage はブラウザでだけ読む */
 	let editDraft = $state<{ issue: string; draft: Draft } | null>(null);
-	function readEditDraft() {
-		const draft = editTarget && readDraft(editTarget);
+	/** 表示中の課題のバックアップを、どの課題のものかと組にして読む（課題を切り替えた直後に前の課題の帯を出さない） */
+	function readIssueDraft(t: DraftTarget | null) {
+		const draft = t && readDraft(t);
 		return draft ? { issue: issueKey, draft } : null;
 	}
+	const readEditDraft = () => readIssueDraft(editTarget);
 	$effect(() => {
 		void editTarget;
 		editDraft = untrack(readEditDraft);
@@ -397,6 +399,39 @@
 		editWriter?.cancel();
 		if (editTarget) clearDraft(editTarget);
 		editDraft = null;
+	}
+
+	// 送っていないコメントのバックアップ。新しいコメントの欄だけ（既存のコメントの編集は対象外）
+	const commentTarget = $derived<DraftTarget | null>(
+		userId ? { kind: 'comment', userId, projectKey, number } : null
+	);
+	const commentWriter = $derived(commentTarget && draftWriter(commentTarget));
+	$effect(() => {
+		const w = commentWriter;
+		return () => w?.flush();
+	});
+	let commentDraft = $state<{ issue: string; draft: Draft } | null>(null);
+	$effect(() => {
+		void commentTarget;
+		commentDraft = untrack(() => readIssueDraft(commentTarget));
+	});
+	let commentFormEl = $state<HTMLFormElement>();
+	function onCommentInput() {
+		const body = commentFormEl?.querySelector('textarea')?.value ?? '';
+		commentWriter?.schedule({ body }, { body: '' });
+	}
+	function restoreComment() {
+		const textarea = commentFormEl?.querySelector('textarea');
+		if (!commentDraft || !textarea) return;
+		// 送信に失敗したときに戻すのと同じく、input を出して remote form とエディタに伝える
+		textarea.value = commentDraft.draft.body;
+		textarea.dispatchEvent(new Event('input', { bubbles: true }));
+		commentDraft = null;
+	}
+	function discardCommentBackup() {
+		commentWriter?.cancel();
+		if (commentTarget) clearDraft(commentTarget);
+		commentDraft = null;
 	}
 	/** 差分を開いている履歴（差分の計算は開いたときだけ行う） */
 	const openDiffs = new SvelteSet<string>();
@@ -522,7 +557,9 @@
 			} finally {
 				pendingComments = pendingComments.filter((c) => c.id !== pending.id);
 			}
-			if (!ok && !textarea.value) {
+			if (ok) discardCommentBackup();
+			// 失敗して本文を戻したときは、戻すときの input で改めてバックアップされる
+			else if (!textarea.value) {
 				textarea.value = body;
 				textarea.dispatchEvent(new Event('input', { bubbles: true }));
 			}
@@ -530,7 +567,12 @@
 	);
 </script>
 
-<svelte:window onpagehide={() => editWriter?.flush()} />
+<svelte:window
+	onpagehide={() => {
+		editWriter?.flush();
+		commentWriter?.flush();
+	}}
+/>
 
 {#snippet attributes()}
 	<form
@@ -1220,10 +1262,22 @@
 						<p class="activity-empty">コメントはありません</p>
 					{/if}
 					{#if perms.comment}
-						<form {...commentForm} class="new-comment">
+						<form
+							{...commentForm}
+							class="new-comment"
+							bind:this={commentFormEl}
+							oninput={onCommentInput}
+						>
 							<input {...post.fields.key.as('hidden', ref.key)} />
 							<input {...post.fields.number.as('hidden', ref.number)} />
 							<label class="label" for="new-comment">コメントを追加</label>
+							{#if commentDraft?.issue === issueKey}
+								<DraftBanner
+									savedAt={commentDraft.draft.savedAt}
+									onrestore={restoreComment}
+									ondiscard={discardCommentBackup}
+								/>
+							{/if}
 							{#each post.fields.allIssues() ?? [] as i (i.message)}<FormAlert
 									message={i.message}
 								/>{/each}

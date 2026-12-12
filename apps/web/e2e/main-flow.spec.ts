@@ -2436,3 +2436,40 @@ test('タイトル・本文の編集は保存せずに離れても、次に開�
 		`update issue set title = '${originalTitle}' where number = 1 and project_id = (select id from project where key = 'ACME')`
 	);
 });
+
+// 送っていないコメントも、次に課題を開いたときに帯で復元を勧める
+test('書きかけのコメントは、次に開いたときに復元できる', async ({ page }) => {
+	await login(page, 'admin@example.com');
+	await page.goto('/projects/ACME/issues/1');
+	const box = page.getByRole('textbox', { name: 'コメントを追加' });
+	const form = page.locator('form.new-comment');
+	const banner = form.getByRole('status').filter({ hasText: '保存されていない入力があります' });
+	const reload = async () => {
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+	};
+
+	await expect(box).toHaveAttribute('contenteditable', 'true');
+	await box.fill('書きかけのコメント');
+	await reload();
+	await expect(banner).toBeVisible();
+	await banner.getByRole('button', { name: '復元する' }).click();
+	await expect(banner).toBeHidden();
+	await expect(box).toHaveText('書きかけのコメント');
+	// 送ると消え、再読み込みしても出ない
+	await form.getByRole('button', { name: 'コメントする' }).click();
+	await expect(
+		page.locator('article.comment').filter({ hasText: '書きかけのコメント' })
+	).toBeVisible();
+	await reload();
+	await expect(banner).toBeHidden();
+
+	// 帯の「破棄する」で消える
+	await expect(box).toHaveAttribute('contenteditable', 'true');
+	await box.fill('捨てるコメント');
+	await reload();
+	await banner.getByRole('button', { name: '破棄する' }).click();
+	await expect(banner).toBeHidden();
+	await reload();
+	await expect(banner).toBeHidden();
+});

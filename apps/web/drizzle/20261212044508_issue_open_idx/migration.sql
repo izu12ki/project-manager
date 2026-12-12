@@ -1,0 +1,1 @@
+CREATE INDEX `issue_open_idx` ON `issue` (`project_id`,`number`) WHERE "issue"."status" <> 'done' and "issue"."deleted_at" is null;

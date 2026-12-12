@@ -1,3 +1,4 @@
+import type { Client, InArgs } from '@libsql/client';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ISSUE_SORT_KEYS, type IssueSort } from '#lib/issue-sort.ts';
@@ -25,14 +26,18 @@ import { getIssueListRows, getNewIssueRows, onlyStatusFilter } from './issue-lis
 import {
 	createIssue,
 	deleteIssue,
+	issueListViewQuery,
 	listDeletedIssues,
+	listFilterConds,
 	listIssues,
 	listParentCandidates,
 	PARENT_CANDIDATE_LIMIT,
+	sortOrder,
 	toListFilters,
 	updateIssue,
 	type IssueFilters
 } from './issues';
+import { ofProject } from './project-access';
 import { listAssignableUsers, requireProject } from './projects';
 
 /** listIssues の列のうち、一覧の画面（getIssueListRows）では読まないもの */
@@ -294,6 +299,39 @@ describe('getIssueListRows', () => {
 		const before = roundTrips(db);
 		await getIssueListRows(as(member), 'ACME', { q: 'ACME-1' }, { key: 'due', order: 'asc' });
 		expect(roundTrips(db) - before).toBe(1);
+	});
+
+	/** 既定の絞り込み（完了以外）・番号順の 1 ページの文の EXPLAIN QUERY PLAN と、文に渡す値 */
+	async function defaultPagePlan() {
+		const { sql: text, params } = issueListViewQuery(
+			db,
+			listFilterConds('ACME', ofProject(db, 'ACME'), { statuses: ['open'] }),
+			sortOrder({ key: 'number', order: 'desc' })
+		)
+			.limit(ISSUE_PAGE_SIZE)
+			.toSQL();
+		const client = (db as unknown as { $client: Client }).$client;
+		const r = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as InArgs });
+		return { details: r.rows.map((row) => String(row.detail)), params };
+	}
+
+	it('完了以外・番号順の 1 ページは issue_open_idx を番号の順に読む（完了の課題を飛ばしながら読まない）', async () => {
+		const { details, params } = await defaultPagePlan();
+		// 部分索引の WHERE と字面で合わせるため、'done' は値として渡さずに文に書く
+		expect(params).not.toContain('done');
+		expect(details.some((d) => d.includes('issue_open_idx'))).toBe(true);
+		// 外側の文を並べ替えない（索引の順に読んで 25 件で止まる）
+		expect(details).not.toContain('USE TEMP B-TREE FOR ORDER BY');
+	});
+
+	it('完了から戻した課題は、既定の一覧にまた出る', async () => {
+		const sort: IssueSort = { key: 'number', order: 'desc' };
+		await updateIssue(as(member), 'ACME', 3, { status: 'done' });
+		let rows = await getIssueListRows(as(member), 'ACME', { statuses: ['open'] }, sort);
+		expect(rows.issues.map((i) => i.number)).toEqual([2, 1]);
+		await updateIssue(as(member), 'ACME', 3, { status: 'todo' });
+		rows = await getIssueListRows(as(member), 'ACME', { statuses: ['open'] }, sort);
+		expect(rows.issues.map((i) => i.number)).toEqual([3, 2, 1]);
 	});
 
 	/** 複数の値の絞り込みには単一値の listIssues の期待値がないので、番号と総数を直接確かめる */

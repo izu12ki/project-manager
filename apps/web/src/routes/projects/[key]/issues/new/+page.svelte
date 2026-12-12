@@ -15,6 +15,8 @@
 		UsersRound
 	} from '@lucide/svelte';
 	import CustomFieldInputs from '#lib/components/CustomFieldInputs.svelte';
+	import DraftBanner from '#lib/components/DraftBanner.svelte';
+	import { clearDraft, draftWriter, readDraft, type Draft, type DraftTarget } from '#lib/drafts.ts';
 	import { appliesTo } from '#lib/custom-fields.ts';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
@@ -34,6 +36,8 @@
 	let typeId = $state(untrack(() => data.issueTypes[0]?.id));
 	let description = $state(untrack(() => templateOf(data.issueTypes[0]?.id)));
 
+	let title = $state('');
+
 	/** 本文が空か、前の種別のテンプレートのままなら、選んだ種別のテンプレートに入れ替える */
 	function changeType(next: string) {
 		const prev = templateOf(typeId);
@@ -41,6 +45,43 @@
 			description = templateOf(next);
 		}
 		typeId = next;
+		scheduleBackup();
+	}
+
+	// 起票していないタイトル・本文のバックアップ（$lib/drafts.ts）。子課題の追加は親課題ごとに分ける。
+	// 属性はすぐ選び直せるので残さない
+	const userId = $derived(data.user?.id);
+	const draftTarget = $derived<DraftTarget | null>(
+		userId
+			? { kind: 'new', userId, projectKey: data.project.key, parent: data.parent?.number ?? null }
+			: null
+	);
+	const writer = $derived(draftTarget && draftWriter(draftTarget));
+	// 画面を離れるときは待たずに書く
+	$effect(() => {
+		const w = writer;
+		return () => w?.flush();
+	});
+	/** 前に起票しなかった入力（帯に出す）。localStorage はブラウザでだけ読む */
+	let draft = $state<Draft | null>(null);
+	$effect(() => {
+		const t = draftTarget;
+		draft = untrack(() => t && readDraft(t));
+	});
+	/** タイトルが空で、本文が空か選んでいる種別のテンプレートのままなら残さない */
+	function scheduleBackup() {
+		writer?.schedule({ title, body: description }, { title: '', body: templateOf(typeId) });
+	}
+	function restore() {
+		if (!draft) return;
+		title = draft.title ?? '';
+		description = draft.body;
+		draft = null;
+	}
+	function discardBackup() {
+		writer?.cancel();
+		if (draftTarget) clearDraft(draftTarget);
+		draft = null;
 	}
 </script>
 
@@ -51,7 +92,19 @@
 	</div>
 {/snippet}
 
-<form method="POST" use:enhance class="grid gap-3">
+<svelte:window onpagehide={() => writer?.flush()} />
+
+<form
+	method="POST"
+	use:enhance={() =>
+		async ({ result, update }) => {
+			// 起票できたら（課題の画面へ移る）バックアップを消す
+			if (result.type === 'redirect') discardBackup();
+			await update();
+		}}
+	class="grid gap-3"
+	oninput={scheduleBackup}
+>
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<h1 class="m-0 text-lg leading-snug font-bold">
 			{data.parent ? '子課題を追加' : '新規課題'}
@@ -65,6 +118,9 @@
 		{@render actions()}
 	</div>
 	{#if form?.message}<FormAlert message={form.message} />{/if}
+	{#if draft}
+		<DraftBanner savedAt={draft.savedAt} onrestore={restore} ondiscard={discardBackup} />
+	{/if}
 	{#if data.issueTypes.length > 0}
 		<div class="flex items-center gap-2">
 			<label for="issue-type" class="text-[0.8125rem] text-muted-foreground">種別</label>
@@ -86,6 +142,7 @@
 		class="input title"
 		id="issue-title"
 		name="title"
+		bind:value={title}
 		placeholder="タイトル"
 		required
 		maxlength={200}

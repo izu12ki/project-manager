@@ -2473,3 +2473,38 @@ test('書きかけのコメントは、次に開いたときに復元できる',
 	await reload();
 	await expect(banner).toBeHidden();
 });
+
+// 起票していない入力も、次に起票画面を開いたときに帯で復元を勧める。子課題の追加とは別に扱う
+test('書きかけの起票は、次に起票画面を開いたときに復元できる', async ({ page }) => {
+	await login(page, 'admin@example.com');
+	const banner = page.getByRole('status').filter({ hasText: '保存されていない入力があります' });
+	const title = page.getByRole('textbox', { name: 'タイトル' });
+	const body = page.getByRole('textbox', { name: '本文' });
+	const open = async (url: string) => {
+		await page.goto(url);
+		await page.waitForLoadState('networkidle');
+	};
+
+	await open('/projects/ACME/issues/new');
+	await expect(banner).toBeHidden();
+	await title.fill('書きかけの課題');
+	await expect(body).toHaveAttribute('contenteditable', 'true');
+	await body.click();
+	await page.keyboard.type('書きかけの本文');
+	await open('/projects/ACME/issues/new');
+	await expect(banner).toBeVisible();
+	// 子課題の追加の画面では出さない
+	await open('/projects/ACME/issues/new?parent=1');
+	await expect(banner).toBeHidden();
+
+	await open('/projects/ACME/issues/new');
+	await banner.getByRole('button', { name: '復元する' }).click();
+	await expect(banner).toBeHidden();
+	await expect(title).toHaveValue('書きかけの課題');
+	await expect(body).toContainText('書きかけの本文');
+	// 起票すると消え、もう一度開いても出ない
+	await page.getByRole('button', { name: '起票する' }).first().click();
+	await expect(page.getByRole('heading', { name: '書きかけの課題' })).toBeVisible();
+	await open('/projects/ACME/issues/new');
+	await expect(banner).toBeHidden();
+});

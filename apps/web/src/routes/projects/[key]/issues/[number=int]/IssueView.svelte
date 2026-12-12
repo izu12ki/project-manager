@@ -36,8 +36,7 @@
 		Tag,
 		Timer,
 		Trash2,
-		UsersRound,
-		X
+		UsersRound
 	} from '@lucide/svelte';
 	import { onMount, tick, untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
@@ -304,7 +303,32 @@
 		}
 	}
 	const canSave = $derived(perms.edit || perms.changeStatus || perms.assign);
-	let editing = $state(false);
+	/**
+	 * タイトル・本文の編集を始めたときの入力欄の初期値。null なら表示モード。
+	 * シートで別の課題に切り替えたら閉じるよう、課題キーと組にして持つ
+	 */
+	let editStart = $state<{ issue: string; title: string; body: string } | null>(null);
+	const editing = $derived(editStart?.issue === issueKey);
+	let editRegion = $state<HTMLElement>();
+	let discardDialog = $state<HTMLDialogElement>();
+	function startEdit() {
+		editStart = { issue: issueKey, title: shown.title, body: shown.description };
+	}
+	/** 編集中のタイトル・本文の入力欄の値 */
+	function editedValues() {
+		return {
+			title: editRegion?.querySelector<HTMLInputElement>('#issue-title')?.value ?? '',
+			body:
+				editRegion?.querySelector<HTMLTextAreaElement>('textarea#issue-description')?.value ?? ''
+		};
+	}
+	/** 保存済みの値から変えていなければそのまま閉じ、変えていれば破棄するかを確かめる */
+	function cancelEdit() {
+		const { title, body } = editedValues();
+		if (title.trim() === shown.title.trim() && body.trim() === shown.description.trim()) {
+			editStart = null;
+		} else discardDialog?.showModal();
+	}
 	/** 差分を開いている履歴（差分の計算は開いたときだけ行う） */
 	const openDiffs = new SvelteSet<string>();
 	let editingComment = $state<string | null>(null);
@@ -446,7 +470,7 @@
 		{...save.enhance(async ({ submit }) => {
 			try {
 				if (await submit()) {
-					editing = false;
+					editStart = null;
 					pickedType = undefined;
 					saves++;
 					toast.success('保存しました');
@@ -667,21 +691,9 @@
 				</div>
 			{/key}
 		</div>
-		{#if canSave || perms.edit}
-			<div class="flex flex-wrap items-center gap-2">
-				{#if canSave}<button type="submit" class="btn btn-primary">保存</button>{/if}
-				{#if perms.edit}
-					<!-- 同じ位置で「編集」と「編集をやめる」を切り替える -->
-					<button
-						type="button"
-						class="btn btn-outline btn-sm"
-						aria-pressed={editing}
-						onclick={() => (editing = !editing)}
-					>
-						{#if editing}<X />編集をやめる{:else}<Pencil />タイトル・本文を編集{/if}
-					</button>
-				{/if}
-			</div>
+		{#if canSave}
+			<!-- タイトル・本文の編集中なら、それも一緒に保存する（入力欄は form 属性でこのフォームに紐づく） -->
+			<button type="submit" class="btn btn-primary">保存</button>
 		{:else}
 			<p class="hint">この課題の属性は変更できません</p>
 		{/if}
@@ -712,8 +724,14 @@
 				<StatusPill status={issue.status} statuses={detail.statuses} />
 				<PriorityPill priority={issue.priority} />
 			</div>
-			<div class="flex items-start gap-2">
+			<!-- 編集中は、見出しの位置にタイトル・本文の入力欄を出す（下の section） -->
+			<div class="flex items-start gap-2" hidden={editing}>
 				<h1 class="page-title" style="font-size: 1.375rem; text-wrap: pretty">{issue.title}</h1>
+				{#if perms.edit && !issue.deletedAt}
+					<button type="button" class="btn btn-outline btn-sm mt-0.5 shrink-0" onclick={startEdit}>
+						<Pencil />編集
+					</button>
+				{/if}
 				{#if !issue.deletedAt}
 					<button
 						type="button"
@@ -742,19 +760,16 @@
 			</p>
 		</header>
 
-		{#if variant === 'sheet'}{@render attributes()}{/if}
-
-		{#each save.fields.allIssues() ?? [] as i (i.message)}<FormAlert message={i.message} />{/each}
-
-		{#if editing}
-			<!-- title/description は右列の属性フォーム(id=issue-attributes)に form 属性で紐づけ、編集中だけ送信される -->
-			<div class="card">
+		{#if editing && editStart}
+			<!-- title/description は属性フォーム(id=attrFormId)に form 属性で紐づける。
+			     下の「保存」も属性の「保存」も同じフォームを送り、変えた項目をまとめて 1 回で保存する -->
+			<section class="card" aria-label="タイトル・本文の編集" bind:this={editRegion}>
 				<div class="field">
 					<label class="label" for="issue-title">タイトル</label>
 					<input
 						class="input"
 						id="issue-title"
-						{...save.fields.title.as('text', shown.title)}
+						{...save.fields.title.as('text', editStart.title)}
 						form={attrFormId}
 						required
 						maxlength={200}
@@ -764,17 +779,35 @@
 					<label class="label" for="issue-description">本文</label>
 					<MarkdownEditor
 						id="issue-description"
-						{...save.fields.description.as('text', shown.description)}
+						{...save.fields.description.as('text', editStart.body)}
 						form={attrFormId}
 						rows={10}
 						label="本文"
 						projectKey={ref.key}
 						{mentionCandidates}
 					/>
-					<p class="hint">{variant === 'page' ? '右' : '上'}の「保存」で反映されます。</p>
 				</div>
-			</div>
-		{:else}
+				<div class="flex justify-end gap-2">
+					<button type="button" class="btn btn-outline" onclick={cancelEdit}>キャンセル</button>
+					<button type="submit" class="btn btn-primary" form={attrFormId}>保存</button>
+				</div>
+				<ConfirmAction
+					bind:dialog={discardDialog}
+					onconfirm={async () => {
+						editStart = null;
+					}}
+					title="タイトル・本文の変更を破棄しますか？"
+					confirmLabel="破棄する"
+					cancelLabel="編集を続ける"
+				/>
+			</section>
+		{/if}
+
+		{#if variant === 'sheet'}{@render attributes()}{/if}
+
+		{#each save.fields.allIssues() ?? [] as i (i.message)}<FormAlert message={i.message} />{/each}
+
+		{#if !editing}
 			<div class="card body">
 				{#if issue.description}
 					<!-- eslint-disable-next-line svelte/no-at-html-tags -- markdown-it(html:false) で生成した HTML -->

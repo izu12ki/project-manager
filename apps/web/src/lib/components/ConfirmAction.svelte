@@ -11,6 +11,7 @@
 		title,
 		description,
 		confirmLabel,
+		cancelLabel = 'キャンセル',
 		triggerClass = 'btn btn-outline btn-sm',
 		triggerLabel,
 		trigger,
@@ -28,6 +29,8 @@
 		/** 中央に出す確認文。改行（\n）はそのまま改行になる */
 		description?: string;
 		confirmLabel: string;
+		/** 取りやめるボタンの文言 */
+		cancelLabel?: string;
 		triggerClass?: string;
 		/** アイコンのみのトリガーに付けるアクセシブルネーム */
 		triggerLabel?: string;
@@ -78,7 +81,7 @@
 		{#if description}<p>{description}</p>{/if}
 		<div class="actions">
 			<button type="button" class="btn btn-outline" onclick={() => dialog?.close()}>
-				キャンセル
+				{cancelLabel}
 			</button>
 			<button type="submit" class="btn btn-primary" disabled={pending}>
 				{confirmLabel}

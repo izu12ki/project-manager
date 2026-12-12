@@ -1109,15 +1109,18 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await sheetComment.fill('シートからのコメント');
 	await sheet.getByRole('button', { name: 'コメントする' }).click();
 	await expect(sheet.getByText('シートからのコメント')).toBeVisible();
-	// 編集ボタンは同じ位置で「編集をやめる」に切り替わる
-	await sheet.getByRole('button', { name: 'タイトル・本文を編集' }).click();
+	// 見出しの横の「編集」でタイトル・本文の入力欄が出て、変えずに「キャンセル」すればそのまま閉じる
+	await sheet.getByRole('button', { name: '編集', exact: true }).click();
 	// 既存の本文がそのままエディタに読み込まれる
 	await expect(sheet.getByRole('textbox', { name: '本文' })).toHaveAttribute(
 		'contenteditable',
 		'true'
 	);
 	await expect(sheet.getByRole('textbox', { name: '本文' }).locator('strong')).toHaveText('強調');
-	await sheet.getByRole('button', { name: '編集をやめる' }).click();
+	await sheet
+		.getByRole('region', { name: 'タイトル・本文の編集' })
+		.getByRole('button', { name: 'キャンセル' })
+		.click();
 	await expect(sheet.getByRole('textbox', { name: '本文' })).toBeHidden();
 	await sheet.getByRole('button', { name: '閉じる' }).click();
 	await expect(sheet).toBeHidden();
@@ -1769,26 +1772,27 @@ test('招待 → ゲスト起票 → 担当割り当て → カンバン移動 �
 	await page.getByRole('button', { name: '起票する' }).first().click();
 	await expect(page.getByRole('heading', { name: '書き方を保つ' })).toBeVisible();
 	const editBody = async () => {
-		await page.getByRole('button', { name: 'タイトル・本文を編集' }).click();
+		await page.getByRole('button', { name: '編集', exact: true }).click();
 		const box = page.getByRole('textbox', { name: '本文' });
 		await expect(box).toHaveAttribute('contenteditable', 'true');
 		return box;
 	};
 	const rawBox = page.locator('textarea#issue-description');
+	const editRegion = page.getByRole('region', { name: 'タイトル・本文の編集' });
 	// 起票時点で変わっていないことを先に確かめる
 	await editBody();
 	await expect(rawBox).toHaveValue(rawBody);
-	await page.getByRole('button', { name: '編集をやめる' }).click();
+	await editRegion.getByRole('button', { name: 'キャンセル' }).click();
 	await (await editBody()).click();
 	// 1 文字入れて消す（書き出しは元と同じになるので、元の文字列のまま送る）
 	await page.keyboard.type('z');
 	await page.keyboard.press('Backspace');
-	await page.getByRole('button', { name: '保存', exact: true }).click();
+	await editRegion.getByRole('button', { name: '保存', exact: true }).click();
 	await expect(page.getByText('保存しました')).toBeVisible();
 	await page.reload();
 	await editBody();
 	await expect(rawBox).toHaveValue(rawBody);
-	await page.getByRole('button', { name: '編集をやめる' }).click();
+	await editRegion.getByRole('button', { name: 'キャンセル' }).click();
 
 	// 14. 1 行が長い本文（コードブロック・段落）は折り返し、右の欄に重ならず横スクロールも出ない
 	await page.setViewportSize({ width: 1280, height: 900 });
@@ -2247,13 +2251,16 @@ test('サイドバーの未読数は最初の画面のデータで届き、取�
 test('本文の変更履歴は開いたときに差分を取り寄せる', async ({ page }) => {
 	await login(page, 'admin@example.com');
 	await page.goto('/projects/ACME/issues/1');
-	await page.getByRole('button', { name: 'タイトル・本文を編集' }).click();
+	await page.getByRole('button', { name: '編集', exact: true }).click();
 	const box = page.getByRole('textbox', { name: '本文' });
 	await expect(box).toHaveAttribute('contenteditable', 'true');
 	await box.click();
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type('差分の確認');
-	await page.getByRole('button', { name: '保存', exact: true }).click();
+	await page
+		.getByRole('region', { name: 'タイトル・本文の編集' })
+		.getByRole('button', { name: '保存', exact: true })
+		.click();
 	await expect(page.getByText('保存しました')).toBeVisible();
 
 	// 履歴の行の中身は null で、差分は別の列に入る
@@ -2276,4 +2283,70 @@ test('本文の変更履歴は開いたときに差分を取り寄せる', async
 	await details.locator('summary').click();
 	await expect(details.locator('.row.add', { hasText: '差分の確認' })).toBeVisible();
 	expect(diffRequests).toBe(1);
+});
+
+// タイトル・本文は見出しの横の「編集」で編集し、入力欄の下の「キャンセル」「保存」で終える。
+// 入力欄の下の「保存」と属性の「保存」は同じフォームを送り、変えた項目をまとめて 1 回で保存する
+test('タイトル・本文はタイトルの横の「編集」で編集し、どちらの「保存」でもまとめて保存できる', async ({
+	page
+}) => {
+	await login(page, 'admin@example.com');
+	await page.goto('/projects/ACME/issues/1');
+	const heading = page.locator('section.detail h1');
+	const originalTitle = (await heading.textContent())!.trim();
+	const attrs = page.locator('#issue-attributes-page');
+	const priority = attrs.locator('#issue-priority');
+	const originalPriority = await priority.inputValue();
+	const editButton = page.getByRole('button', { name: '編集', exact: true });
+	const region = page.getByRole('region', { name: 'タイトル・本文の編集' });
+	const titleBox = region.getByRole('textbox', { name: 'タイトル' });
+	await expect(page.getByRole('button', { name: 'タイトル・本文を編集' })).toHaveCount(0);
+
+	// 入力欄の下の「保存」
+	await editButton.click();
+	await expect(region).toBeVisible();
+	await expect(heading).toBeHidden();
+	await titleBox.fill('編集で変えたタイトル');
+	await region.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(page.getByText('保存しました').first()).toBeVisible();
+	await expect(heading).toHaveText('編集で変えたタイトル');
+	await expect(region).toBeHidden();
+
+	// 編集中に属性の「保存」を押すと、タイトルも一緒に 1 回で保存される
+	await editButton.click();
+	await titleBox.fill('属性と一緒に保存');
+	await priority.selectOption(originalPriority === 'high' ? 'low' : 'high');
+	await attrs.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(heading).toHaveText('属性と一緒に保存');
+	await expect(region).toBeHidden();
+	const [latest] = d1Local('select changes from issue_change order by created_at desc limit 1');
+	expect(String(latest.changes)).toContain('"field":"title"');
+	expect(String(latest.changes)).toContain('"field":"priority"');
+
+	// 変えていなければ、キャンセルで確認を出さずに閉じる
+	const discard = page.getByRole('alertdialog', { name: 'タイトル・本文の変更を破棄しますか？' });
+	await editButton.click();
+	await region.getByRole('button', { name: 'キャンセル' }).click();
+	await expect(region).toBeHidden();
+	await expect(discard).toBeHidden();
+
+	// 変えていれば確かめる。「編集を続ける」なら入力が残り、「破棄する」なら閉じて元のまま
+	await editButton.click();
+	await titleBox.fill('やめる');
+	await region.getByRole('button', { name: 'キャンセル' }).click();
+	await expect(discard).toBeVisible();
+	await discard.getByRole('button', { name: '編集を続ける' }).click();
+	await expect(discard).toBeHidden();
+	await expect(titleBox).toHaveValue('やめる');
+	await region.getByRole('button', { name: 'キャンセル' }).click();
+	await discard.getByRole('button', { name: '破棄する' }).click();
+	await expect(region).toBeHidden();
+	await expect(heading).toHaveText('属性と一緒に保存');
+
+	// 後のテストのために元に戻す
+	await editButton.click();
+	await titleBox.fill(originalTitle);
+	await priority.selectOption(originalPriority);
+	await attrs.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(heading).toHaveText(originalTitle);
 });

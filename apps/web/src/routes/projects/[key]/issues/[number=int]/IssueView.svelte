@@ -44,9 +44,19 @@
 	import { formatBytes } from '#lib/attachment-rules.ts';
 	import CommentReactions from '#lib/components/CommentReactions.svelte';
 	import CustomFieldInputs from '#lib/components/CustomFieldInputs.svelte';
+	import DraftBanner from '#lib/components/DraftBanner.svelte';
 	import ConfirmAction from '#lib/components/ConfirmAction.svelte';
 	import MarkdownEditor from '#lib/components/MarkdownEditor.svelte';
 	import MultiSelect from '#lib/components/MultiSelect.svelte';
+	import {
+		clearDraft,
+		draftWriter,
+		isStale,
+		readDraft,
+		type Draft,
+		type DraftBase,
+		type DraftTarget
+	} from '#lib/drafts.ts';
 	import FormAlert from '#lib/components/FormAlert.svelte';
 	import IssueTypeTag from '#lib/components/IssueTypeTag.svelte';
 	import PriorityPill from '#lib/components/PriorityPill.svelte';
@@ -307,12 +317,24 @@
 	 * タイトル・本文の編集を始めたときの入力欄の初期値。null なら表示モード。
 	 * シートで別の課題に切り替えたら閉じるよう、課題キーと組にして持つ
 	 */
-	let editStart = $state<{ issue: string; title: string; body: string } | null>(null);
+	let editStart = $state<{
+		issue: string;
+		title: string;
+		body: string;
+		/** 編集を始めたときの保存済みの値（バックアップの後にほかの人が変えたかを見分ける） */
+		base: DraftBase;
+	} | null>(null);
 	const editing = $derived(editStart?.issue === issueKey);
 	let editRegion = $state<HTMLElement>();
 	let discardDialog = $state<HTMLDialogElement>();
+	const savedTitleBody = () => ({ title: shown.title, body: shown.description });
 	function startEdit() {
-		editStart = { issue: issueKey, title: shown.title, body: shown.description };
+		editStart = {
+			issue: issueKey,
+			title: shown.title,
+			body: shown.description,
+			base: savedTitleBody()
+		};
 	}
 	/** 編集中のタイトル・本文の入力欄の値 */
 	function editedValues() {
@@ -326,8 +348,55 @@
 	function cancelEdit() {
 		const { title, body } = editedValues();
 		if (title.trim() === shown.title.trim() && body.trim() === shown.description.trim()) {
+			// 打って元に戻した分は flush で消える。前からあったバックアップは残るので読み直す
+			editWriter?.flush();
 			editStart = null;
+			editDraft = readEditDraft();
 		} else discardDialog?.showModal();
+	}
+
+	// 保存していないタイトル・本文の入力のバックアップ（$lib/drafts.ts）。ユーザー ID は値で持ち、
+	// page.data が取り直されても（ID が同じなら）書き込みを作り直さない
+	const userId = $derived(me?.id);
+	const editTarget = $derived<DraftTarget | null>(
+		userId ? { kind: 'edit', userId, projectKey, number } : null
+	);
+	const editWriter = $derived(editTarget && draftWriter(editTarget));
+	// 課題を切り替えたとき・画面を離れるときは、待たずに書く
+	$effect(() => {
+		const w = editWriter;
+		return () => w?.flush();
+	});
+	/** 表示中の課題のバックアップ（帯に出す）。localStorage はブラウザでだけ読む */
+	let editDraft = $state<{ issue: string; draft: Draft } | null>(null);
+	function readEditDraft() {
+		const draft = editTarget && readDraft(editTarget);
+		return draft ? { issue: issueKey, draft } : null;
+	}
+	$effect(() => {
+		void editTarget;
+		editDraft = untrack(readEditDraft);
+	});
+	function onEditInput() {
+		if (editStart) editWriter?.schedule(editedValues(), savedTitleBody(), editStart.base);
+	}
+	function restoreEdit() {
+		const d = editDraft?.draft;
+		if (!d) return;
+		// 注意を見た上で続けるので、次は今の値を元にして比べる
+		editStart = {
+			issue: issueKey,
+			title: d.title ?? shown.title,
+			body: d.body,
+			base: savedTitleBody()
+		};
+		editDraft = null;
+	}
+	/** 保存・破棄したとき。待っている書き込みも捨てる（画面を離れたときの flush で戻ってこないように） */
+	function discardEditBackup() {
+		editWriter?.cancel();
+		if (editTarget) clearDraft(editTarget);
+		editDraft = null;
 	}
 	/** 差分を開いている履歴（差分の計算は開いたときだけ行う） */
 	const openDiffs = new SvelteSet<string>();
@@ -461,6 +530,8 @@
 	);
 </script>
 
+<svelte:window onpagehide={() => editWriter?.flush()} />
+
 {#snippet attributes()}
 	<form
 		id={attrFormId}
@@ -468,8 +539,11 @@
 		style="padding: 20px"
 		onformdata={dropUnchanged}
 		{...save.enhance(async ({ submit }) => {
+			// 編集していなかったときの保存（属性だけ）では、タイトル・本文のバックアップを残す
+			const titleBodySent = editing;
 			try {
 				if (await submit()) {
+					if (titleBodySent) discardEditBackup();
 					editStart = null;
 					pickedType = undefined;
 					saves++;
@@ -763,7 +837,12 @@
 		{#if editing && editStart}
 			<!-- title/description は属性フォーム(id=attrFormId)に form 属性で紐づける。
 			     下の「保存」も属性の「保存」も同じフォームを送り、変えた項目をまとめて 1 回で保存する -->
-			<section class="card" aria-label="タイトル・本文の編集" bind:this={editRegion}>
+			<section
+				class="card"
+				aria-label="タイトル・本文の編集"
+				bind:this={editRegion}
+				oninput={onEditInput}
+			>
 				<div class="field">
 					<label class="label" for="issue-title">タイトル</label>
 					<input
@@ -794,6 +873,7 @@
 				<ConfirmAction
 					bind:dialog={discardDialog}
 					onconfirm={async () => {
+						discardEditBackup();
 						editStart = null;
 					}}
 					title="タイトル・本文の変更を破棄しますか？"
@@ -806,6 +886,15 @@
 		{#if variant === 'sheet'}{@render attributes()}{/if}
 
 		{#each save.fields.allIssues() ?? [] as i (i.message)}<FormAlert message={i.message} />{/each}
+
+		{#if !editing && editDraft?.issue === issueKey && perms.edit && !issue.deletedAt}
+			<DraftBanner
+				savedAt={editDraft.draft.savedAt}
+				stale={isStale(editDraft.draft, savedTitleBody())}
+				onrestore={restoreEdit}
+				ondiscard={discardEditBackup}
+			/>
+		{/if}
 
 		{#if !editing}
 			<div class="card body">

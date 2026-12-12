@@ -2350,3 +2350,89 @@ test('タイトル・本文はタイトルの横の「編集」で編集し、�
 	await attrs.getByRole('button', { name: '保存', exact: true }).click();
 	await expect(heading).toHaveText(originalTitle);
 });
+
+// 保存していないタイトル・本文の入力はブラウザ（localStorage）に残し、次に開いたときに帯で復元を勧める
+test('タイトル・本文の編集は保存せずに離れても、次に開いたときに復元できる', async ({ page }) => {
+	await login(page, 'admin@example.com');
+	await page.goto('/projects/ACME/issues/1');
+	const heading = page.locator('section.detail h1');
+	const originalTitle = (await heading.textContent())!.trim();
+	const editButton = page.getByRole('button', { name: '編集', exact: true });
+	const region = page.getByRole('region', { name: 'タイトル・本文の編集' });
+	const titleBox = region.getByRole('textbox', { name: 'タイトル' });
+	const body = region.getByRole('textbox', { name: '本文' });
+	const banner = page.getByRole('status').filter({ hasText: '保存されていない入力があります' });
+	/** 再読み込みして、帯を出すかどうかが決まるまで待つ */
+	const reload = async () => {
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+	};
+
+	// 打ってすぐ（書き込みを待たずに）再読み込みしても残る
+	await editButton.click();
+	await titleBox.fill('復元するタイトル');
+	await expect(body).toHaveAttribute('contenteditable', 'true');
+	await body.click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type('復元する本文');
+	await reload();
+	await expect(banner).toBeVisible();
+	await expect(heading).toHaveText(originalTitle);
+	await banner.getByRole('button', { name: '復元する' }).click();
+	await expect(banner).toBeHidden();
+	await expect(titleBox).toHaveValue('復元するタイトル');
+	await expect(body).toContainText('復元する本文');
+	// 保存すると消え、再読み込みしても出ない
+	await region.getByRole('button', { name: '保存', exact: true }).click();
+	await expect(heading).toHaveText('復元するタイトル');
+	await reload();
+	await expect(heading).toHaveText('復元するタイトル');
+	await expect(banner).toBeHidden();
+
+	// 帯の「破棄する」で消える
+	await editButton.click();
+	await titleBox.fill('破棄するタイトル');
+	await reload();
+	await banner.getByRole('button', { name: '破棄する' }).click();
+	await expect(banner).toBeHidden();
+	await reload();
+	await expect(banner).toBeHidden();
+
+	// 下書きの後にほかの人がタイトルを変えていたら、帯で知らせる
+	await editButton.click();
+	await titleBox.fill('古い下書き');
+	await reload();
+	await expect(banner).toBeVisible();
+	await expect(banner).not.toContainText('ほかの人');
+	d1Local(
+		"update issue set title = 'ほかの人が変えた' where number = 1 and project_id = (select id from project where key = 'ACME')"
+	);
+	await reload();
+	await expect(heading).toHaveText('ほかの人が変えた');
+	await expect(banner).toContainText('この後に、ほかの人がタイトル・本文を変えています');
+	await banner.getByRole('button', { name: '破棄する' }).click();
+
+	// シートで編集中に閉じても残り、開き直すと帯が出る
+	await page.goto('/projects/ACME/timeline');
+	await page.getByTestId('bar-1').click();
+	const sheet = page.getByRole('complementary', { name: 'ACME-1' });
+	await sheet.getByRole('button', { name: '編集', exact: true }).click();
+	await sheet
+		.getByRole('region', { name: 'タイトル・本文の編集' })
+		.getByRole('textbox', { name: 'タイトル' })
+		.fill('シートの下書き');
+	await sheet.getByRole('button', { name: '閉じる' }).click();
+	await expect(sheet).toBeHidden();
+	await page.getByTestId('bar-1').click();
+	const sheetBanner = sheet
+		.getByRole('status')
+		.filter({ hasText: '保存されていない入力があります' });
+	await expect(sheetBanner).toBeVisible();
+	await sheetBanner.getByRole('button', { name: '破棄する' }).click();
+	await expect(sheetBanner).toBeHidden();
+
+	// 後のテストのために元に戻す
+	d1Local(
+		`update issue set title = '${originalTitle}' where number = 1 and project_id = (select id from project where key = 'ACME')`
+	);
+});

@@ -2301,18 +2301,22 @@ test('チームでプロジェクトに参加させ、チームから外すと�
 	await page.getByRole('button', { name: 'チームを作成' }).click();
 	await expect(page).toHaveURL(/\/admin\/teams\/[^/]+$/);
 	await expect(page.getByRole('heading', { name: 'E2E チーム' })).toBeVisible();
-	await page
-		.getByRole('group', { name: '追加するユーザー' })
-		.getByRole('checkbox', { name: /開発 花子/ })
-		.check();
+	// 名前の空白を抜いて絞り込んでも見つかる
+	const addUsers = page.getByRole('group', { name: '追加するユーザー' });
+	await addUsers.getByRole('searchbox').fill('開発花子');
+	await expect(addUsers.getByRole('checkbox')).toHaveCount(1);
+	await addUsers.getByRole('checkbox', { name: /開発 花子/ }).check();
 	await page.getByRole('button', { name: '1 人を追加' }).click();
 	await expect(page.getByRole('heading', { name: 'メンバー（1 名）' })).toBeVisible();
 	const teamUrl = page.url();
 
 	// プロジェクトの設定でチームを入れると、参加者に「チーム: E2E チーム」と出る
 	await page.goto('/projects/TEAMS/settings');
-	await page.getByLabel('追加するチーム').selectOption({ label: 'E2E チーム' });
-	await page.locator('form[action="?/addTeam"]').getByRole('button', { name: '追加' }).click();
+	await page
+		.getByRole('group', { name: '追加するチーム' })
+		.getByRole('checkbox', { name: 'E2E チーム' })
+		.check();
+	await page.getByRole('button', { name: '1 チームを追加' }).click();
 	const memberRow = page.locator('li.member').filter({ hasText: '開発 花子' });
 	await expect(memberRow).toContainText('チーム: E2E チーム');
 

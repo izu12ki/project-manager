@@ -9,6 +9,7 @@ import { createIssue } from './issues';
 import { addMember, listProjects, setProjectArchived } from './projects';
 import {
 	addProjectTeam,
+	addProjectTeams,
 	addTeamMember,
 	addTeamMembers,
 	createTeam,
@@ -90,6 +91,34 @@ describe('teams', () => {
 			{ name: 'u2', direct: false }
 		]);
 		expect((await listProjects(as(u1))).map((p) => p.key)).toEqual(['ACME']);
+		await expectConsistent();
+	});
+
+	it('プロジェクトに何チームもまとめて入れられる。ないチームが 1 つでもあれば何も入れない', async () => {
+		await seedProject(db, { key: 'ACME' });
+		await addMember(as(admin), 'ACME', u3.id);
+		const dev = await newTeam('開発', [u1, u2]);
+		const ops = await newTeam('運用', [u2, u3]);
+		const empty = await newTeam('空');
+		for (const ids of [[dev, uuidv7()], []]) {
+			await expect(addProjectTeams(as(admin), 'ACME', ids)).rejects.toMatchObject({
+				code: ids.length === 0 ? 'validation' : 'not_found'
+			});
+		}
+		expect(await db.select().from(projectTeam)).toEqual([]);
+
+		await addProjectTeams(as(admin), 'ACME', [dev, ops, empty, dev]);
+		expect((await db.select().from(projectTeam)).map((r) => r.teamId).sort()).toEqual(
+			[dev, ops, empty].sort()
+		);
+		expect(await rowsOf('ACME')).toEqual([
+			{ name: 'u1', direct: false },
+			{ name: 'u2', direct: false },
+			{ name: 'u3', direct: true }
+		]);
+		await expect(addProjectTeams(as(u1), 'ACME', [dev])).rejects.toMatchObject({
+			code: 'forbidden'
+		});
 		await expectConsistent();
 	});
 

@@ -169,27 +169,49 @@ export async function removeTeamMember(
 	]);
 }
 
-/**
- * プロジェクトにチームを入れ、メンバーを参加させる（既に入っていれば何もしない）。
- * 既に参加している人の行はそのまま（個人として追加した人は direct のまま）。アーカイブ済みのプロジェクトにも入れられる
- */
 export async function addProjectTeam(ctx: AppContext, key: string, teamId: string): Promise<void> {
+	await addProjectTeams(ctx, key, [teamId]);
+}
+
+/**
+ * プロジェクトに何チームもまとめて入れ、メンバーを参加させる（既に入っていれば何もしない）。
+ * 既に参加している人の行はそのまま（個人として追加した人は direct のまま）。アーカイブ済みのプロジェクトにも入れられる。
+ * ないチームが 1 つでもあれば、何も入れない
+ */
+export async function addProjectTeams(
+	ctx: AppContext,
+	key: string,
+	teamIds: string[]
+): Promise<void> {
 	authorize(ctx.actor, 'project:manage');
 	const p = await requireProject(ctx, key);
-	await requireTeam(ctx, teamId);
+	const ids = [...new Set(teamIds)];
+	if (ids.length === 0) throw new AppError('validation', '追加するチームを選んでください');
+	const found = await ctx.db.select({ id: team.id }).from(team).where(inList(team.id, ids));
+	if (found.length !== ids.length) throw teamNotFound();
+	// チーム数・人数によらず変数を増やさないよう、team と team_member から選んで入れる
 	await ctx.db.batch([
-		ctx.db.insert(projectTeam).values({ projectId: p.id, teamId }).onConflictDoNothing(),
+		ctx.db
+			.insert(projectTeam)
+			.select(
+				ctx.db
+					.select({ projectId: sql<string>`${p.id}`.as('project_id'), teamId: team.id })
+					.from(team)
+					.where(inList(team.id, ids))
+			)
+			.onConflictDoNothing(),
+		// 2 つのチームにいる人も 1 行にする
 		ctx.db
 			.insert(projectMember)
 			.select(
 				ctx.db
-					.select({
+					.selectDistinct({
 						projectId: sql<string>`${p.id}`.as('project_id'),
 						userId: teamMember.userId,
 						direct: sql<boolean>`0`.as('direct')
 					})
 					.from(teamMember)
-					.where(eq(teamMember.teamId, teamId))
+					.where(inList(teamMember.teamId, ids))
 			)
 			.onConflictDoNothing()
 	]);

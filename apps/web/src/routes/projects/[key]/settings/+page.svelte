@@ -21,6 +21,7 @@
 	} from '@lucide/svelte';
 	import { PROJECT_STATUS_MAX, STATUS_MAX_MESSAGE } from '#lib/board-limits.ts';
 	import AddUsersForm from '#lib/components/AddUsersForm.svelte';
+	import CheckListForm from '#lib/components/CheckListForm.svelte';
 	import ColorPicker from '#lib/components/ColorPicker.svelte';
 	import ConfirmAction from '#lib/components/ConfirmAction.svelte';
 	import FormAlert from '#lib/components/FormAlert.svelte';
@@ -269,23 +270,18 @@
 				</ul>
 			{/if}
 			{#if data.teamCandidates.length > 0}
-				<form
-					method="POST"
-					action="?/addTeam"
-					use:enhance
-					class="grid items-end gap-3"
-					style="grid-template-columns: minmax(0, 1fr) auto"
+				<CheckListForm
+					action="?/addTeams"
+					legend="追加するチーム"
+					unit="チーム"
+					items={data.teamCandidates}
+					searchTexts={(t) => [t.name]}
+					searchPlaceholder="チーム名で絞り込む"
 				>
-					<div class="field">
-						<label class="label" for="add-team">追加するチーム</label>
-						<select class="select" id="add-team" name="id">
-							{#each data.teamCandidates as t (t.id)}
-								<option value={t.id}>{t.name}</option>
-							{/each}
-						</select>
-					</div>
-					<button type="submit" class="btn btn-outline">追加</button>
-				</form>
+					{#snippet row(t)}
+						<span class="min-w-0 flex-1 truncate font-medium">{t.name}</span>
+					{/snippet}
+				</CheckListForm>
 			{:else if !data.hasTeams}
 				<p class="hint">
 					チームは<a href="/admin/teams" class="underline">管理の「チーム」</a>で作成します

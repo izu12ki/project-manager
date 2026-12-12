@@ -38,7 +38,7 @@ import {
 } from '#lib/server/services/projects.ts';
 import { removeProjectIconImage, setProjectIconImage } from '#lib/server/services/project-icons.ts';
 import { getProjectSettingsRows } from '#lib/server/services/project-settings.ts';
-import { addProjectTeam, removeProjectTeam } from '#lib/server/services/teams.ts';
+import { addProjectTeams, removeProjectTeam } from '#lib/server/services/teams.ts';
 import {
 	createWebhook,
 	deleteWebhook,
@@ -167,10 +167,10 @@ export const actions: Actions = {
 			await removeMember(appContext(locals), params.key, id);
 		});
 	},
-	addTeam: async ({ request, locals, params }) => {
-		const id = await idOf(request);
+	addTeams: async ({ request, locals, params }) => {
+		const ids = (await request.formData()).getAll('id').map(String);
 		return handleAction(async () => {
-			await addProjectTeam(appContext(locals), params.key, id);
+			await addProjectTeams(appContext(locals), params.key, ids);
 		});
 	},
 	removeTeam: async ({ request, locals, params }) => {
